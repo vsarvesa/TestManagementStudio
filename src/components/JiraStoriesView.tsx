@@ -17,6 +17,10 @@ import {
   Wand2,
   CheckSquare,
   Square,
+  ChevronDown,
+  ChevronRight,
+  Flag,
+  Folder,
 } from 'lucide-react';
 import type {
   AiIntegrationsConfig,
@@ -32,6 +36,7 @@ import type {
 } from '../types';
 import { JiraStatusBadge, PriorityBadge } from './Badges';
 import { Modal } from './Modal';
+import { AiGenerateCasesPage } from './AiGenerateCasesPage';
 import { api } from '../api';
 
 interface Props {
@@ -123,35 +128,10 @@ export function JiraStoriesView({
   });
   const [showAiKeys, setShowAiKeys] = useState<Record<string, boolean>>({});
 
-  // AI Generate Cases Modal state
   const [aiGenStory, setAiGenStory] = useState<JiraStory | null>(null);
-  const [genProvider, setGenProvider] = useState<AiProviderId>('builtin');
-  const [contextSuiteIds, setContextSuiteIds] = useState<Set<string>>(new Set());
-  const [contextKnowledgeIds, setContextKnowledgeIds] = useState<Set<string>>(new Set());
-  const [extraInstructions, setExtraInstructions] = useState('');
-  const [generating, setGenerating] = useState(false);
-  const [genError, setGenError] = useState<string | null>(null);
-  const [generatedCases, setGeneratedCases] = useState<Array<Partial<TestCase> & { title: string }>>([]);
-  const [selectedGenIndices, setSelectedGenIndices] = useState<Set<number>>(new Set());
 
   const openAiGenerateModal = (story: JiraStory) => {
     setAiGenStory(story);
-    const preferred = aiConfig?.defaultProvider || 'gemini';
-    const hasPreferredKey =
-      preferred === 'gemini'
-        ? aiConfig?.gemini?.hasKey
-        : preferred === 'claude'
-          ? aiConfig?.claude?.hasKey
-          : preferred === 'copilot'
-            ? aiConfig?.copilot?.hasKey
-            : false;
-    setGenProvider(hasPreferredKey ? preferred : 'builtin');
-    setContextSuiteIds(new Set(suites.map((s) => s.id)));
-    setContextKnowledgeIds(new Set(knowledgeDocs.map((k) => k.id)));
-    setExtraInstructions('');
-    setGenError(null);
-    setGeneratedCases([]);
-    setSelectedGenIndices(new Set());
   };
 
   const isConfigured = Boolean(jiraConfig?.baseUrl && jiraConfig?.email && jiraConfig?.hasToken);
@@ -241,8 +221,37 @@ export function JiraStoriesView({
     onToast(`Added ${created.caseKey} to ${addCaseStory.story.storyKey} suite`);
   };
 
+  const openAiSettingsModal = () => {
+    setAiForm({
+      defaultProvider: aiConfig?.defaultProvider || 'gemini',
+      geminiModel: aiConfig?.gemini?.model || 'gemini-2.5-flash',
+      geminiKey: aiConfig?.gemini?.apiKeyMasked || '',
+      claudeModel: aiConfig?.claude?.model || 'claude-3-5-sonnet-latest',
+      claudeKey: aiConfig?.claude?.apiKeyMasked || '',
+      copilotModel: aiConfig?.copilot?.model || 'gpt-4o',
+      copilotKey: aiConfig?.copilot?.apiKeyMasked || '',
+    });
+    setShowAiConfigModal(true);
+  };
+
   return (
     <div className="flex flex-col h-full min-h-0 gap-4">
+      {aiGenStory ? (
+        <AiGenerateCasesPage
+          key={aiGenStory.id}
+          project={project}
+          story={aiGenStory}
+          aiConfig={aiConfig}
+          suites={suites}
+          testCases={testCases}
+          knowledgeDocs={knowledgeDocs}
+          onBack={() => setAiGenStory(null)}
+          onOpenAiSettings={openAiSettingsModal}
+          onRefresh={onRefresh}
+          onToast={onToast}
+        />
+      ) : (
+        <>
       <div className="px-5 py-4 rounded-2xl bg-slate-900/70 border border-slate-800/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -480,6 +489,8 @@ export function JiraStoriesView({
           </div>
         )}
       </div>
+        </>
+      )}
 
       {/* Modal: Add Jira Story */}
       <Modal open={showStoryModal} onClose={() => setShowStoryModal(false)} title="Add Jira User Story" maxWidth="max-w-xl">
@@ -1046,285 +1057,6 @@ export function JiraStoriesView({
         </form>
       </Modal>
 
-      {/* Modal: AI Generate Test Cases from Jira Story + Existing Suite Context */}
-      <Modal
-        open={Boolean(aiGenStory)}
-        onClose={() => setAiGenStory(null)}
-        title={`AI Generate Test Cases — ${aiGenStory?.storyKey}`}
-        subtitle={aiGenStory?.title}
-        maxWidth="max-w-3xl"
-      >
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">AI Provider</label>
-              <select
-                value={genProvider}
-                onChange={(e) => setGenProvider(e.target.value as AiProviderId)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
-              >
-                <option value="gemini">
-                  Google Gemini {aiConfig?.gemini?.hasKey ? `(${aiConfig.gemini.model})` : '(Key not set)'}
-                </option>
-                <option value="claude">
-                  Anthropic Claude {aiConfig?.claude?.hasKey ? `(${aiConfig.claude.model})` : '(Key not set)'}
-                </option>
-                <option value="copilot">
-                  GitHub Copilot {aiConfig?.copilot?.hasKey ? `(${aiConfig.copilot.model})` : '(Key not set)'}
-                </option>
-                <option value="builtin">Built-in Smart Generator (Offline / Instant)</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">Additional Instructions (optional)</label>
-              <input
-                type="text"
-                value={extraInstructions}
-                onChange={(e) => setExtraInstructions(e.target.value)}
-                placeholder="e.g., Focus on security & negative edge cases"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-          </div>
-
-          {/* Project Knowledge Base Context */}
-          <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-200">
-                Project Knowledge Base Context ({contextKnowledgeIds.size} selected)
-              </span>
-              {knowledgeDocs.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (contextKnowledgeIds.size === knowledgeDocs.length) setContextKnowledgeIds(new Set());
-                    else setContextKnowledgeIds(new Set(knowledgeDocs.map((k) => k.id)));
-                  }}
-                  className="text-[11px] text-indigo-400 hover:underline"
-                >
-                  {contextKnowledgeIds.size === knowledgeDocs.length ? 'Clear All' : 'Select All'}
-                </button>
-              )}
-            </div>
-            <p className="text-[11px] text-slate-400">
-              Feature specs, business rules, and constraints from your project's Knowledge Base.
-            </p>
-            <div className="flex flex-wrap gap-2 pt-1 max-h-24 overflow-y-auto">
-              {knowledgeDocs.map((doc) => {
-                const checked = contextKnowledgeIds.has(doc.id);
-                return (
-                  <button
-                    key={doc.id}
-                    type="button"
-                    onClick={() => {
-                      const next = new Set(contextKnowledgeIds);
-                      if (next.has(doc.id)) next.delete(doc.id);
-                      else next.add(doc.id);
-                      setContextKnowledgeIds(next);
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs border transition-colors ${
-                      checked
-                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
-                        : 'bg-slate-900 border-slate-800 text-slate-400'
-                    }`}
-                  >
-                    {checked ? <CheckSquare className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
-                    <span>{doc.title}</span>
-                    <span className="text-[10px] opacity-75">({doc.category})</span>
-                  </button>
-                );
-              })}
-              {knowledgeDocs.length === 0 && (
-                <span className="text-xs text-slate-500">
-                  No Knowledge Base docs yet — add them in the Knowledge Base tab.
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Existing Project Test Suites as Context */}
-          <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-200">
-                Existing Project Suites for Context ({contextSuiteIds.size} selected)
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  if (contextSuiteIds.size === suites.length) setContextSuiteIds(new Set());
-                  else setContextSuiteIds(new Set(suites.map((s) => s.id)));
-                }}
-                className="text-[11px] text-indigo-400 hover:underline"
-              >
-                {contextSuiteIds.size === suites.length ? 'Clear All' : 'Select All'}
-              </button>
-            </div>
-            <p className="text-[11px] text-slate-400">
-              Selected suites' existing test cases are sent as context so generated cases match your project's style and avoid duplicates.
-            </p>
-            <div className="flex flex-wrap gap-2 pt-1 max-h-28 overflow-y-auto">
-              {suites.map((s) => {
-                const checked = contextSuiteIds.has(s.id);
-                const count = testCases.filter((tc) => tc.suiteId === s.id).length;
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => {
-                      const next = new Set(contextSuiteIds);
-                      if (next.has(s.id)) next.delete(s.id);
-                      else next.add(s.id);
-                      setContextSuiteIds(next);
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs border transition-colors ${
-                      checked
-                        ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-200'
-                        : 'bg-slate-900 border-slate-800 text-slate-400'
-                    }`}
-                  >
-                    {checked ? <CheckSquare className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
-                    <span>{s.name}</span>
-                    <span className="font-mono text-[10px] opacity-75">({count})</span>
-                  </button>
-                );
-              })}
-              {suites.length === 0 && <span className="text-xs text-slate-500">No existing suites in this project yet.</span>}
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setAiGenStory(null);
-                setShowAiConfigModal(true);
-              }}
-              className="text-xs text-indigo-400 hover:underline"
-            >
-              Configure Gemini / Claude / Copilot Keys →
-            </button>
-            <button
-              type="button"
-              disabled={generating}
-              onClick={async () => {
-                if (!aiGenStory) return;
-                setGenerating(true);
-                setGenError(null);
-                try {
-                  const res = await api.generateCasesFromJiraStory(aiGenStory.id, {
-                    provider: genProvider,
-                    contextSuiteIds: Array.from(contextSuiteIds),
-                    knowledgeDocIds: Array.from(contextKnowledgeIds),
-                    extraInstructions,
-                  });
-                  setGeneratedCases(res.generatedCases);
-                  setSelectedGenIndices(new Set(res.generatedCases.map((_, idx) => idx)));
-                } catch (err) {
-                  setGenError(err instanceof Error ? err.message : 'Generation failed');
-                } finally {
-                  setGenerating(false);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              {generating ? 'Generating...' : 'Generate Test Cases'}
-            </button>
-          </div>
-
-          {genError && (
-            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300">
-              {genError}
-            </div>
-          )}
-
-          {generatedCases.length > 0 && (
-            <div className="space-y-3">
-              <div className="text-xs font-semibold text-emerald-300">
-                Generated {generatedCases.length} Test Cases ({selectedGenIndices.size} selected to import):
-              </div>
-              <div className="max-h-64 overflow-y-auto divide-y divide-slate-800/60 border border-slate-800 rounded-xl bg-slate-950/60">
-                {generatedCases.map((gc, idx) => {
-                  const checked = selectedGenIndices.has(idx);
-                  return (
-                    <div
-                      key={idx}
-                      onClick={() => {
-                        const next = new Set(selectedGenIndices);
-                        if (next.has(idx)) next.delete(idx);
-                        else next.add(idx);
-                        setSelectedGenIndices(next);
-                      }}
-                      className="p-3 flex items-start justify-between gap-3 cursor-pointer hover:bg-slate-800/40 text-xs"
-                    >
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        {checked ? (
-                          <CheckSquare className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
-                        ) : (
-                          <Square className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
-                        )}
-                        <div className="min-w-0">
-                          <div className="font-medium text-slate-100">{gc.title}</div>
-                          {gc.preconditions && (
-                            <div className="text-[11px] text-amber-300/90 mt-0.5">Pre: {gc.preconditions}</div>
-                          )}
-                          <div className="text-[11px] text-slate-400 mt-0.5">
-                            {gc.steps?.length || 0} steps • {gc.type || 'Functional'}
-                          </div>
-                        </div>
-                      </div>
-                      <PriorityBadge priority={(gc.priority as Priority) || 'High'} />
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setAiGenStory(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={selectedGenIndices.size === 0 || !aiGenStory}
-                  onClick={async () => {
-                    if (!aiGenStory) return;
-                    let targetSuiteId = aiGenStory.linkedSuiteId;
-                    if (!targetSuiteId) {
-                      const createdSuite = await api.createSuiteFromJiraStory(aiGenStory.id, {
-                        suiteName: `${aiGenStory.storyKey}: ${aiGenStory.title}`,
-                        generateFromAC: false,
-                      });
-                      targetSuiteId = createdSuite.suite.id;
-                    }
-                    const itemsToSave = generatedCases
-                      .filter((_, i) => selectedGenIndices.has(i))
-                      .map((gc) => ({
-                        ...gc,
-                        jiraStoryKey: aiGenStory.storyKey,
-                        tags: Array.from(new Set([...(gc.tags || []), `jira-${aiGenStory.storyKey}`])),
-                      }));
-                    const res = await api.bulkCreateTestCases({
-                      projectId: project.id,
-                      suiteId: targetSuiteId,
-                      items: itemsToSave,
-                    });
-                    setAiGenStory(null);
-                    await onRefresh();
-                    onToast(`Added ${res.count} AI-generated test cases to ${aiGenStory.storyKey} suite`);
-                  }}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold"
-                >
-                  Add {selectedGenIndices.size} Test Cases to Story Suite
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </Modal>
     </div>
   );
 }

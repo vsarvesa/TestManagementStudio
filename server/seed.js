@@ -506,6 +506,7 @@ export function createSeedData() {
       {
         id: 'kb-ecom-1',
         projectId: 'proj-ecom',
+        folder: 'Checkout & Payments',
         title: 'Checkout & Payment Gateway Rules',
         category: 'Business Rules',
         content:
@@ -515,6 +516,7 @@ export function createSeedData() {
       {
         id: 'kb-ecom-2',
         projectId: 'proj-ecom',
+        folder: 'Cart & Inventory',
         title: 'Inventory Reservation & Order Cancellation',
         category: 'Feature Spec',
         content:

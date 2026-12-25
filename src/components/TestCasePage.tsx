@@ -15,6 +15,7 @@ import {
   ClipboardPaste,
   Search,
   CopyPlus,
+  Flag,
 } from 'lucide-react';
 import type {
   ExecutionHistory,
@@ -73,6 +74,8 @@ export function TestCasePage({
     status: TestCaseStatus;
     tags: string;
     jiraStoryKey: string;
+    needsExtension: boolean;
+    reviewComment: string;
     steps: TestStep[];
   }>(() => ({
     suiteId: testCase?.suiteId || defaultSuiteId || suites[0]?.id || '',
@@ -84,6 +87,8 @@ export function TestCasePage({
     status: testCase?.status || 'Ready',
     tags: testCase?.tags.join(', ') || '',
     jiraStoryKey: testCase?.jiraStoryKey || '',
+    needsExtension: Boolean(testCase?.needsExtension),
+    reviewComment: testCase?.reviewComment || '',
     steps:
       testCase && testCase.steps.length > 0
         ? testCase.steps
@@ -135,6 +140,8 @@ export function TestCasePage({
       status: testCase.status,
       tags: testCase.tags.join(', '),
       jiraStoryKey: testCase.jiraStoryKey || '',
+      needsExtension: Boolean(testCase.needsExtension),
+      reviewComment: testCase.reviewComment || '',
       steps:
         testCase.steps.length > 0
           ? testCase.steps
@@ -158,6 +165,8 @@ export function TestCasePage({
         type: form.type,
         status: form.status,
         jiraStoryKey: form.jiraStoryKey.trim() || undefined,
+        needsExtension: form.needsExtension,
+        reviewComment: form.reviewComment.trim(),
         tags: form.tags
           .split(',')
           .map((t) => t.trim())
@@ -514,6 +523,26 @@ export function TestCasePage({
                     className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
                   />
                 </div>
+
+                <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-amber-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.needsExtension}
+                      onChange={(e) => setForm({ ...form, needsExtension: e.target.checked })}
+                      className="accent-amber-500"
+                    />
+                    <Flag className="w-3.5 h-3.5" />
+                    Flag to extend manually later
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={form.reviewComment}
+                    onChange={(e) => setForm({ ...form, reviewComment: e.target.value })}
+                    placeholder="Marker / comment for manual extension..."
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:border-amber-500"
+                  />
+                </div>
               </div>
 
               <div className="flex flex-col gap-2">
@@ -541,6 +570,31 @@ export function TestCasePage({
           <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Left 2 Columns: Details & Steps */}
             <div className="lg:col-span-2 space-y-5">
+              {(testCase.needsExtension || testCase.reviewComment) && (
+                <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                      <Flag className="w-3.5 h-3.5" />
+                      Flagged for Manual Extension
+                    </div>
+                    {testCase.reviewComment && (
+                      <div className="text-xs text-slate-200">{testCase.reviewComment}</div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.updateTestCase(testCase.id, { needsExtension: false, reviewComment: '' });
+                      await onRefresh();
+                      onToast(`Cleared extension flag on ${testCase.caseKey}`);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-medium"
+                  >
+                    Mark Resolved
+                  </button>
+                </div>
+              )}
+
               <div className="p-5 rounded-2xl bg-slate-950/50 border border-slate-800/80 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-xs font-semibold px-2.5 py-1 rounded-lg bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">

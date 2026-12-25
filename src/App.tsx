@@ -14,9 +14,11 @@ import {
   Moon,
   Search,
   BookOpen,
+  ArrowLeft,
 } from 'lucide-react';
 import type { StudioDatabase } from './types';
 import { api } from './api';
+import { ProjectSelectorView } from './components/ProjectSelectorView';
 import { DashboardView } from './components/DashboardView';
 import { SuitesAndCasesView } from './components/SuitesAndCasesView';
 import { MilestonesAndRegressionView } from './components/MilestonesAndRegressionView';
@@ -32,15 +34,9 @@ const PROJECT_COLORS = ['#6366f1', '#10b981', '#0ea5e9', '#f59e0b', '#ec4899', '
 
 export function App() {
   const [db, setDb] = useState<StudioDatabase | null>(null);
-  const [activeProjectId, setActiveProjectId] = useState<string>(
-    () => localStorage.getItem('testcraft_active_project') || ''
-  );
-  const [activeTab, setActiveTab] = useState<Tab>(
-    () => (localStorage.getItem('testcraft_active_tab') as Tab) || 'dashboard'
-  );
-  const [selectedSuiteId, setSelectedSuiteId] = useState<string | null>(
-    () => localStorage.getItem('testcraft_selected_suite') || null
-  );
+  const [activeProjectId, setActiveProjectId] = useState<string>('');
+  const [activeTab, setActiveTab] = useState<Tab>('dashboard');
+  const [selectedSuiteId, setSelectedSuiteId] = useState<string | null>(null);
   const [vibe, setVibe] = useState<StudioVibe>(() => {
     const saved = localStorage.getItem('testcraft_vibe');
     return saved === 'light' || saved === 'dark' ? saved : 'dark';
@@ -106,7 +102,7 @@ export function App() {
     setDb(data);
     setActiveProjectId((prev) => {
       if (prev && data.projects.some((p) => p.id === prev)) return prev;
-      return data.projects[0]?.id || '';
+      return '';
     });
   }, []);
 
@@ -115,7 +111,7 @@ export function App() {
   }, [refresh]);
 
   const activeProject = useMemo(
-    () => db?.projects.find((p) => p.id === activeProjectId) || db?.projects[0] || null,
+    () => (activeProjectId ? db?.projects.find((p) => p.id === activeProjectId) || null : null),
     [db, activeProjectId]
   );
 
@@ -161,9 +157,16 @@ export function App() {
     setProjForm({ name: '', key: '', description: '', color: '#6366f1' });
     setShowProjectModal(false);
     setActiveProjectId(created.id);
+    setActiveTab('dashboard');
     setSelectedSuiteId(null);
     await refresh();
     showToast(`Created project "${created.name}" (${created.key})`);
+  };
+
+  const selectProject = (id: string) => {
+    setActiveProjectId(id);
+    setActiveTab('dashboard');
+    setSelectedSuiteId(null);
   };
 
   if (!db) {
@@ -175,7 +178,22 @@ export function App() {
   }
 
   return (
-    <div className="h-screen w-screen studio-canvas flex overflow-hidden transition-colors duration-300">
+    <>
+      {!activeProject ? (
+        <ProjectSelectorView
+          db={db}
+          vibe={vibe}
+          onToggleVibe={setVibe}
+          onSelectProject={selectProject}
+          onOpenNewProject={() => setShowProjectModal(true)}
+          onResetDemo={async () => {
+            await api.resetDemo();
+            await refresh();
+            showToast('Demo data restored');
+          }}
+        />
+      ) : (
+        <div className="h-screen w-screen studio-canvas flex overflow-hidden transition-colors duration-300">
       {/* Left Studio Sidebar */}
       <aside className="w-64 shrink-0 studio-sidebar border-r flex flex-col justify-between p-4">
         <div className="space-y-6">
@@ -200,7 +218,17 @@ export function App() {
           {/* Project Selector */}
           <div className="space-y-2">
             <div className="flex items-center justify-between px-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Project</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveProjectId('');
+                  setSelectedSuiteId(null);
+                }}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-indigo-400"
+              >
+                <ArrowLeft className="w-3 h-3" />
+                All Projects
+              </button>
               <button
                 onClick={() => setShowProjectModal(true)}
                 className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-400 hover:text-indigo-300"
@@ -211,10 +239,7 @@ export function App() {
             </div>
             <select
               value={activeProject?.id || ''}
-              onChange={(e) => {
-                setActiveProjectId(e.target.value);
-                setSelectedSuiteId(null);
-              }}
+              onChange={(e) => selectProject(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-medium text-slate-100 focus:outline-none focus:border-indigo-500"
             >
               {db.projects.map((p) => (
@@ -342,18 +367,6 @@ export function App() {
 
       {/* Main Content */}
       <main className="flex-1 min-w-0 flex flex-col overflow-hidden p-5 gap-4">
-        {!activeProject ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center">
-            <FolderPlus className="w-10 h-10 text-slate-600" />
-            <div className="text-base font-semibold text-slate-200">No projects yet</div>
-            <button
-              onClick={() => setShowProjectModal(true)}
-              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
-            >
-              Create First Project
-            </button>
-          </div>
-        ) : (
           <div className="flex-1 min-h-0">
             {activeTab === 'dashboard' && (
               <DashboardView
@@ -429,8 +442,9 @@ export function App() {
 
             {activeTab === 'history' && <HistoryView history={projectHistory} testCases={projectCases} />}
           </div>
-        )}
       </main>
+      </div>
+      )}
 
       {/* Toast Notification */}
       {toast && (
@@ -609,7 +623,7 @@ export function App() {
           </div>
         </div>
       </Modal>
-    </div>
+    </>
   );
 }
 

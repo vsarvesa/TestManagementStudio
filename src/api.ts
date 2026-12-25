@@ -145,6 +145,7 @@ export const api = {
     data: {
       provider: AiProviderId;
       contextSuiteIds: string[];
+      contextTestCaseIds?: string[];
       knowledgeDocIds?: string[];
       extraInstructions?: string;
     }
@@ -161,6 +162,7 @@ export const api = {
   // Project Knowledge Base
   createKnowledgeDoc: (data: {
     projectId: string;
+    folder?: string;
     title: string;
     category: KnowledgeCategory;
     content: string;

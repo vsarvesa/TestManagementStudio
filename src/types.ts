@@ -44,6 +44,8 @@ export interface TestCase {
   tags: string[];
   steps: TestStep[];
   jiraStoryKey?: string;
+  reviewComment?: string;
+  needsExtension?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -144,6 +146,7 @@ export type KnowledgeCategory =
 export interface KnowledgeDoc {
   id: string;
   projectId: string;
+  folder?: string;
   title: string;
   category: KnowledgeCategory;
   content: string;

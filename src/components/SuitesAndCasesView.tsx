@@ -19,6 +19,7 @@ import {
   Download,
   Upload,
   FileText,
+  Flag,
 } from 'lucide-react';
 import type {
   ExecutionHistory,
@@ -68,6 +69,7 @@ export function SuitesAndCasesView({
 }: Props) {
   const [search, setSearch] = useState('');
   const [priorityFilter, setPriorityFilter] = useState<string>('ALL');
+  const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [dragOverSuiteId, setDragOverSuiteId] = useState<string | null>(null);
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
@@ -135,6 +137,7 @@ export function SuitesAndCasesView({
     return testCases.filter((tc) => {
       if (selectedSuiteId && tc.suiteId !== selectedSuiteId) return false;
       if (priorityFilter !== 'ALL' && tc.priority !== priorityFilter) return false;
+      if (flaggedOnly && !tc.needsExtension && !tc.reviewComment) return false;
       if (search.trim()) {
         const q = search.toLowerCase();
         const match =
@@ -731,6 +734,19 @@ export function SuitesAndCasesView({
             <option value="Medium">Medium</option>
             <option value="Low">Low</option>
           </select>
+
+          <button
+            type="button"
+            onClick={() => setFlaggedOnly((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+              flaggedOnly
+                ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Flag className="w-3 h-3" />
+            Flagged to Extend
+          </button>
         </div>
 
         {/* Table / Rows */}
@@ -779,6 +795,15 @@ export function SuitesAndCasesView({
                     {tc.jiraStoryKey && (
                       <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/25 shrink-0">
                         {tc.jiraStoryKey}
+                      </span>
+                    )}
+                    {(tc.needsExtension || tc.reviewComment) && (
+                      <span
+                        title={tc.reviewComment || 'Flagged for manual extension'}
+                        className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0"
+                      >
+                        <Flag className="w-2.5 h-2.5" />
+                        Extend
                       </span>
                     )}
                   </div>

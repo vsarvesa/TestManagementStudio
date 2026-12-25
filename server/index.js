@@ -266,6 +266,8 @@ app.post('/api/testcases', (req, res) => {
     tags = [],
     steps = [],
     jiraStoryKey,
+    reviewComment = '',
+    needsExtension = false,
   } = req.body;
 
   if (!projectId || !suiteId || !title?.trim()) {
@@ -293,6 +295,8 @@ app.post('/api/testcases', (req, res) => {
       expected: st.expected || '',
     })),
     ...(jiraStoryKey ? { jiraStoryKey } : {}),
+    ...(reviewComment.trim() ? { reviewComment: reviewComment.trim() } : {}),
+    ...(needsExtension ? { needsExtension: true } : {}),
     createdAt: nowIso(),
     updatedAt: nowIso(),
   };
@@ -335,6 +339,8 @@ app.post('/api/testcases/bulk', (req, res) => {
         expected: (st.expected || '').trim(),
       })),
       ...(item.jiraStoryKey ? { jiraStoryKey: item.jiraStoryKey.trim() } : {}),
+      ...(item.reviewComment?.trim() ? { reviewComment: item.reviewComment.trim() } : {}),
+      ...(item.needsExtension ? { needsExtension: true } : {}),
       createdAt: nowIso(),
       updatedAt: nowIso(),
     };
@@ -353,7 +359,19 @@ app.patch('/api/testcases/:id', (req, res) => {
   const tc = db.testCases.find((t) => t.id === req.params.id);
   if (!tc) return res.status(404).json({ error: 'Test case not found' });
 
-  const fields = ['title', 'description', 'preconditions', 'priority', 'type', 'status', 'tags', 'suiteId', 'jiraStoryKey'];
+  const fields = [
+    'title',
+    'description',
+    'preconditions',
+    'priority',
+    'type',
+    'status',
+    'tags',
+    'suiteId',
+    'jiraStoryKey',
+    'reviewComment',
+    'needsExtension',
+  ];
   for (const f of fields) {
     if (req.body[f] !== undefined) {
       tc[f] = req.body[f];
@@ -811,7 +829,7 @@ app.post('/api/jira-stories/sync', async (req, res) => {
 // --- Project Knowledge Base ---
 app.post('/api/knowledge', (req, res) => {
   const db = loadDb();
-  const { projectId, title, category = 'Feature Spec', content = '' } = req.body;
+  const { projectId, folder = 'General', title, category = 'Feature Spec', content = '' } = req.body;
   if (!projectId || !title?.trim()) {
     return res.status(400).json({ error: 'projectId and title are required.' });
   }
@@ -819,6 +837,7 @@ app.post('/api/knowledge', (req, res) => {
   const doc = {
     id: uid('kb'),
     projectId,
+    folder: String(folder || 'General').trim() || 'General',
     title: title.trim(),
     category,
     content: content.trim(),
@@ -833,6 +852,7 @@ app.patch('/api/knowledge/:id', (req, res) => {
   const db = loadDb();
   const doc = (db.knowledgeDocs || []).find((k) => k.id === req.params.id);
   if (!doc) return res.status(404).json({ error: 'Knowledge doc not found' });
+  if (req.body.folder !== undefined) doc.folder = String(req.body.folder || 'General').trim() || 'General';
   if (req.body.title !== undefined) doc.title = req.body.title.trim();
   if (req.body.category !== undefined) doc.category = req.body.category;
   if (req.body.content !== undefined) doc.content = req.body.content.trim();
@@ -1052,12 +1072,20 @@ app.post('/api/jira-stories/:id/generate-cases', async (req, res) => {
   const {
     provider = db.aiConfig?.defaultProvider || 'builtin',
     contextSuiteIds = [],
+    contextTestCaseIds,
     knowledgeDocIds = [],
     extraInstructions = '',
   } = req.body || {};
 
-  const contextSuites = db.suites.filter((s) => contextSuiteIds.includes(s.id));
-  const contextCases = db.testCases.filter((tc) => contextSuiteIds.includes(tc.suiteId)).slice(0, 25);
+  const hasExplicitCases = Array.isArray(contextTestCaseIds);
+  const contextCases = hasExplicitCases
+    ? db.testCases.filter((tc) => contextTestCaseIds.includes(tc.id))
+    : db.testCases.filter((tc) => contextSuiteIds.includes(tc.suiteId)).slice(0, 25);
+
+  const activeSuiteIdSet = hasExplicitCases
+    ? new Set(contextCases.map((c) => c.suiteId))
+    : new Set(contextSuiteIds);
+  const contextSuites = db.suites.filter((s) => activeSuiteIdSet.has(s.id));
   const knowledgeDocs = (db.knowledgeDocs || []).filter((k) => knowledgeDocIds.includes(k.id));
 
   if (provider === 'builtin') {
