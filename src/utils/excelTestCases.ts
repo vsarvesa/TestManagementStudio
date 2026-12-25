@@ -115,7 +115,27 @@ export async function downloadExcelTemplate() {
   XLSX.writeFile(wb, 'TestCraft_Import_Template.xlsx');
 }
 
+const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_IMPORT_ROWS = 500;
+const ALLOWED_EXTENSIONS = ['.xlsx', '.xls', '.csv'];
+
+function sanitizeSpreadsheetCell(value: string): string {
+  const s = String(value || '');
+  return /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+}
+
 export async function parseExcelTestCases(file: File): Promise<ParsedExcelTestCase[]> {
+  const lowerName = file.name.toLowerCase();
+  if (!ALLOWED_EXTENSIONS.some((ext) => lowerName.endsWith(ext))) {
+    throw new Error('Unsupported file type. Only .xlsx, .xls, or .csv files are allowed.');
+  }
+  if (file.size === 0) {
+    throw new Error('The uploaded file is empty.');
+  }
+  if (file.size > MAX_IMPORT_FILE_BYTES) {
+    throw new Error('File is too large. Maximum allowed size is 5 MB.');
+  }
+
   const XLSX = await import('xlsx');
   const buffer = await file.arrayBuffer();
   const wb = XLSX.read(buffer, { type: 'array' });
@@ -126,6 +146,10 @@ export async function parseExcelTestCases(file: File): Promise<ParsedExcelTestCa
   const sheet = wb.Sheets[sheetName];
   const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
 
+  if (rows.length > MAX_IMPORT_ROWS) {
+    throw new Error(`Too many rows (${rows.length}). Maximum ${MAX_IMPORT_ROWS} test cases per import.`);
+  }
+
   const parsed: ParsedExcelTestCase[] = [];
   for (const row of rows) {
     // Support case-insensitive column lookup
@@ -134,27 +158,28 @@ export async function parseExcelTestCases(file: File): Promise<ParsedExcelTestCa
       return foundKey ? row[foundKey] : '';
     };
 
-    const title = String(get('Title') || '').trim();
+    const title = String(get('Title') || '').trim().slice(0, 300);
     if (!title) continue;
 
     const tagsRaw = String(get('Tags') || '');
     const tags = tagsRaw
       .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
+      .map((t) => t.trim().slice(0, 40))
+      .filter(Boolean)
+      .slice(0, 15);
 
-    const jiraStoryKey = String(get('JiraStoryKey') || '').trim().toUpperCase() || undefined;
+    const jiraStoryKey = String(get('JiraStoryKey') || '').trim().toUpperCase().slice(0, 32) || undefined;
 
     parsed.push({
       title,
-      description: String(get('Description') || '').trim(),
-      preconditions: String(get('Preconditions') || '').trim(),
+      description: String(get('Description') || '').trim().slice(0, 2000),
+      preconditions: String(get('Preconditions') || '').trim().slice(0, 2000),
       priority: normalizeEnum(get('Priority'), VALID_PRIORITIES, 'Medium'),
       type: normalizeEnum(get('Type'), VALID_TYPES, 'Functional'),
       status: normalizeEnum(get('Status'), VALID_STATUSES, 'Ready'),
       tags,
       jiraStoryKey,
-      steps: parseStepsCell(get('Steps')),
+      steps: parseStepsCell(get('Steps')).slice(0, 50),
     });
   }
 
@@ -171,18 +196,20 @@ export async function exportTestCasesToExcel(
 
   const rows = cases.map((tc) => ({
     CaseKey: tc.caseKey,
-    Suite: suiteNameById.get(tc.suiteId) || '',
-    Title: tc.title,
-    Description: tc.description,
-    Preconditions: tc.preconditions,
+    Suite: sanitizeSpreadsheetCell(suiteNameById.get(tc.suiteId) || ''),
+    Title: sanitizeSpreadsheetCell(tc.title),
+    Description: sanitizeSpreadsheetCell(tc.description),
+    Preconditions: sanitizeSpreadsheetCell(tc.preconditions),
     Priority: tc.priority,
     Type: tc.type,
     Status: tc.status,
-    Tags: tc.tags.join(', '),
-    JiraStoryKey: tc.jiraStoryKey || '',
-    Steps: tc.steps
-      .map((st, idx) => `${idx + 1}. ${st.action}${st.expected ? ` => ${st.expected}` : ''}`)
-      .join('\n'),
+    Tags: sanitizeSpreadsheetCell(tc.tags.join(', ')),
+    JiraStoryKey: sanitizeSpreadsheetCell(tc.jiraStoryKey || ''),
+    Steps: sanitizeSpreadsheetCell(
+      tc.steps
+        .map((st, idx) => `${idx + 1}. ${st.action}${st.expected ? ` => ${st.expected}` : ''}`)
+        .join('\n')
+    ),
   }));
 
   const wb = XLSX.utils.book_new();

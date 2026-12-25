@@ -9,6 +9,62 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const DB_PATH = path.join(DATA_DIR, 'studio.json');
+const KEY_PATH = path.join(DATA_DIR, '.secret.key');
+
+const ENC_PREFIX = 'enc:v1:';
+
+function getEncryptionKey() {
+  if (process.env.TESTCRAFT_SECRET_KEY) {
+    return crypto.createHash('sha256').update(process.env.TESTCRAFT_SECRET_KEY).digest();
+  }
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  if (fs.existsSync(KEY_PATH)) {
+    const hex = fs.readFileSync(KEY_PATH, 'utf-8').trim();
+    if (/^[0-9a-fA-F]{64}$/.test(hex)) {
+      return Buffer.from(hex, 'hex');
+    }
+  }
+  const key = crypto.randomBytes(32);
+  fs.writeFileSync(KEY_PATH, key.toString('hex'), { encoding: 'utf-8', mode: 0o600 });
+  return key;
+}
+
+function encryptSecret(plain) {
+  const text = String(plain || '').trim();
+  if (!text) return '';
+  if (text.startsWith(ENC_PREFIX)) return text;
+  const key = getEncryptionKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(text, 'utf-8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${ENC_PREFIX}${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+function decryptSecret(stored) {
+  const val = String(stored || '').trim();
+  if (!val) return '';
+  // Backward compatibility if an older studio.json has a plaintext token
+  if (!val.startsWith(ENC_PREFIX)) return val;
+  try {
+    const parts = val.slice(ENC_PREFIX.length).split(':');
+    if (parts.length !== 3) return '';
+    const [ivHex, tagHex, dataHex] = parts;
+    const key = getEncryptionKey();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(dataHex, 'hex')),
+      decipher.final(),
+    ]);
+    return decrypted.toString('utf-8');
+  } catch {
+    // Graceful fallback if key was rotated/deleted or ciphertext was tampered with
+    return '';
+  }
+}
 
 const uid = (prefix) => `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 const nowIso = () => new Date().toISOString();
@@ -30,7 +86,7 @@ function saveDb(db) {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
-  fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2), 'utf-8');
+  fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2), { encoding: 'utf-8', mode: 0o600 });
 }
 
 const app = express();
@@ -43,7 +99,7 @@ app.get('/api/health', (_req, res) => {
 
 function sanitizeJiraConfig(cfg) {
   if (!cfg) return undefined;
-  const token = cfg.apiToken || '';
+  const token = decryptSecret(cfg.apiToken);
   return {
     projectId: cfg.projectId || '',
     baseUrl: cfg.baseUrl || '',
@@ -74,7 +130,7 @@ function sanitizeAiConfig(ai) {
   const cfg = ai || {};
   const mask = (p, def) => {
     const item = cfg[p] || {};
-    const key = item.apiKey || '';
+    const key = decryptSecret(item.apiKey);
     return {
       model: item.model || def.model,
       hasKey: Boolean(key),
@@ -251,6 +307,9 @@ app.post('/api/testcases/bulk', (req, res) => {
   const { projectId, suiteId, items } = req.body;
   if (!projectId || !suiteId || !Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: 'projectId, suiteId, and non-empty items array are required.' });
+  }
+  if (items.length > 500) {
+    return res.status(400).json({ error: 'Maximum 500 test cases allowed per bulk import.' });
   }
 
   let caseNum = db.nextCaseNumber || 100;
@@ -515,6 +574,11 @@ app.post('/api/jira-stories', (req, res) => {
     return res.status(400).json({ error: 'projectId, storyKey, and title are required.' });
   }
 
+  const safeUrl =
+    jiraUrl.trim() && /^https?:\/\//i.test(jiraUrl.trim())
+      ? jiraUrl.trim()
+      : `https://jira.example.com/browse/${storyKey.trim().toUpperCase()}`;
+
   const story = {
     id: uid('jira'),
     projectId,
@@ -528,7 +592,7 @@ app.post('/api/jira-stories', (req, res) => {
     sprint: sprint.trim() || 'Current Sprint',
     assignee: assignee.trim() || 'Unassigned',
     jiraStatus,
-    jiraUrl: jiraUrl.trim() || `https://jira.example.com/browse/${storyKey.trim().toUpperCase()}`,
+    jiraUrl: safeUrl,
     createdAt: nowIso(),
   };
 
@@ -621,7 +685,8 @@ app.post('/api/jira-config', (req, res) => {
   if (!db.jiraConfigs) db.jiraConfigs = {};
 
   const existingToken = db.jiraConfigs[projectId]?.apiToken || '';
-  const nextToken = apiToken && !String(apiToken).startsWith('••••') ? String(apiToken).trim() : existingToken;
+  const nextToken =
+    apiToken && !String(apiToken).startsWith('••••') ? encryptSecret(apiToken) : encryptSecret(existingToken);
 
   db.jiraConfigs[projectId] = {
     projectId,
@@ -643,7 +708,7 @@ app.post('/api/jira-config/test', async (req, res) => {
   const email = String(req.body.email || saved?.email || '').trim();
   const rawToken = req.body.apiToken;
   const apiToken =
-    rawToken && !String(rawToken).startsWith('••••') ? String(rawToken).trim() : saved?.apiToken || '';
+    rawToken && !String(rawToken).startsWith('••••') ? String(rawToken).trim() : decryptSecret(saved?.apiToken);
 
   if (!baseUrl || !email || !apiToken) {
     return res.status(400).json({ error: 'Jira Base URL, Email, and API Token are required.' });
@@ -669,18 +734,19 @@ app.post('/api/jira-stories/sync', async (req, res) => {
   const db = loadDb();
   const { projectId, jiraProjectKey } = req.body;
   const cfg = projectId ? db.jiraConfigs?.[projectId] : undefined;
-  if (!cfg?.baseUrl || !cfg?.email || !cfg?.apiToken) {
+  const decryptedToken = decryptSecret(cfg?.apiToken);
+  if (!cfg?.baseUrl || !cfg?.email || !decryptedToken) {
     return res.status(400).json({ error: 'Jira is not configured for this project. Open Jira Settings to add its URL, email, and API token.' });
   }
 
   const studioProject = db.projects.find((p) => p.id === projectId);
   const targetKey = (jiraProjectKey || cfg.defaultProjectKey || studioProject?.key || '').trim().toUpperCase();
-  if (!targetKey) {
-    return res.status(400).json({ error: 'A Jira Project Key is required to sync stories.' });
+  if (!targetKey || !/^[A-Z0-9_]{1,20}$/.test(targetKey)) {
+    return res.status(400).json({ error: 'A valid alphanumeric Jira Project Key (1-20 chars) is required to sync stories.' });
   }
 
   try {
-    const auth = Buffer.from(`${cfg.email}:${cfg.apiToken}`).toString('base64');
+    const auth = Buffer.from(`${cfg.email}:${decryptedToken}`).toString('base64');
     const jql = encodeURIComponent(`project = "${targetKey}" AND issuetype = Story ORDER BY updated DESC`);
     let resp = await fetch(`${cfg.baseUrl}/rest/api/3/search/jql?jql=${jql}&maxResults=50&fields=summary,description,status,assignee`, {
       headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' },
@@ -792,8 +858,8 @@ app.post('/api/ai-config', (req, res) => {
     const rawKey = incoming.apiKey;
     const nextKey =
       rawKey !== undefined && !String(rawKey).startsWith('••••')
-        ? String(rawKey).trim()
-        : existing?.apiKey || '';
+        ? encryptSecret(rawKey)
+        : encryptSecret(existing?.apiKey);
     return {
       model: String(incoming.model || existing?.model || defaultModel).trim(),
       apiKey: nextKey,
@@ -813,7 +879,7 @@ app.post('/api/ai-config', (req, res) => {
 app.post('/api/ai-models', async (req, res) => {
   const db = loadDb();
   const { provider, apiKey: rawKey } = req.body || {};
-  const savedKey = db.aiConfig?.[provider]?.apiKey || '';
+  const savedKey = decryptSecret(db.aiConfig?.[provider]?.apiKey);
   const apiKey =
     rawKey && !String(rawKey).startsWith('••••') ? String(rawKey).trim() : savedKey;
 
@@ -1003,7 +1069,8 @@ app.post('/api/jira-stories/:id/generate-cases', async (req, res) => {
   }
 
   const aiCfg = db.aiConfig?.[provider];
-  if (!aiCfg?.apiKey) {
+  const aiApiKey = decryptSecret(aiCfg?.apiKey);
+  if (!aiApiKey) {
     return res.status(400).json({
       error: `No API key configured for ${provider}. Open AI Integrations to add your key, or use "Built-in Smart Generator".`,
     });
@@ -1067,7 +1134,7 @@ Return ONLY a valid JSON array (no markdown, no explanation) where each element 
     if (provider === 'gemini') {
       const model = aiCfg.model || 'gemini-2.5-flash';
       const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(aiCfg.apiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(aiApiKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1089,7 +1156,7 @@ Return ONLY a valid JSON array (no markdown, no explanation) where each element 
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-api-key': aiCfg.apiKey,
+          'x-api-key': aiApiKey,
           'anthropic-version': '2023-06-01',
         },
         body: JSON.stringify({
@@ -1110,7 +1177,7 @@ Return ONLY a valid JSON array (no markdown, no explanation) where each element 
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${aiCfg.apiKey}`,
+          Authorization: `Bearer ${aiApiKey}`,
         },
         body: JSON.stringify({
           model,
@@ -1157,8 +1224,9 @@ async function startServer() {
     });
   }
 
-  app.listen(port, () => {
-    console.log(`TestCraft Studio running at http://localhost:${port}`);
+  const host = process.env.HOST || '127.0.0.1';
+  app.listen(port, host, () => {
+    console.log(`TestCraft Studio running at http://${host}:${port}`);
   });
 }
 
