@@ -15,15 +15,19 @@ import {
   Tag,
   PlayCircle,
   ChevronRight,
+  ChevronDown,
   FileSpreadsheet,
   Download,
   Upload,
   FileText,
   Flag,
+  Sparkles,
 } from 'lucide-react';
 import type {
+  AiIntegrationsConfig,
   ExecutionHistory,
   JiraStory,
+  KnowledgeDoc,
   Priority,
   Project,
   TestCase,
@@ -35,6 +39,7 @@ import type {
 import { ExecutionBadge, PriorityBadge } from './Badges';
 import { Modal } from './Modal';
 import { TestCasePage } from './TestCasePage';
+import { AiGenerateCasesPage } from './AiGenerateCasesPage';
 import { api } from '../api';
 import {
   downloadExcelTemplate,
@@ -50,8 +55,11 @@ interface Props {
   testCases: TestCase[];
   executionHistory: ExecutionHistory[];
   jiraStories: JiraStory[];
+  knowledgeDocs?: KnowledgeDoc[];
+  aiConfig?: AiIntegrationsConfig;
   selectedSuiteId: string | null;
   onSelectSuite: (id: string | null) => void;
+  onOpenAiSettings?: () => void;
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -62,8 +70,11 @@ export function SuitesAndCasesView({
   testCases,
   executionHistory,
   jiraStories,
+  knowledgeDocs = [],
+  aiConfig,
   selectedSuiteId,
   onSelectSuite,
+  onOpenAiSettings,
   onRefresh,
   onToast,
 }: Props) {
@@ -73,12 +84,14 @@ export function SuitesAndCasesView({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [dragOverSuiteId, setDragOverSuiteId] = useState<string | null>(null);
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
-  const [pageMode, setPageMode] = useState<'list' | 'create' | 'view' | 'edit'>('list');
+  const [pageMode, setPageMode] = useState<'list' | 'create' | 'view' | 'edit' | 'ai'>('list');
 
   // Modals
   const [showSuiteModal, setShowSuiteModal] = useState(false);
+  const [suiteParentId, setSuiteParentId] = useState('');
   const [suiteName, setSuiteName] = useState('');
   const [suiteDesc, setSuiteDesc] = useState('');
+  const [collapsedSuites, setCollapsedSuites] = useState<Set<string>>(new Set());
 
   const [showCaseModal, setShowCaseModal] = useState(false);
   const [editingCase, setEditingCase] = useState<TestCase | null>(null);
@@ -133,9 +146,53 @@ export function SuitesAndCasesView({
 
   const activeSuite = suites.find((s) => s.id === selectedSuiteId) || null;
 
+  const suiteTree = useMemo(() => {
+    const byParent = new Map<string, TestSuite[]>();
+    const suiteIds = new Set(suites.map((s) => s.id));
+    for (const s of suites) {
+      const pid = s.parentSuiteId && suiteIds.has(s.parentSuiteId) && s.parentSuiteId !== s.id ? s.parentSuiteId : '';
+      const arr = byParent.get(pid) || [];
+      arr.push(s);
+      byParent.set(pid, arr);
+    }
+    const ordered: Array<{ suite: TestSuite; depth: number; hasChildren: boolean }> = [];
+    const visited = new Set<string>();
+    const walk = (parentId: string, depth: number) => {
+      const children = byParent.get(parentId) || [];
+      for (const s of children) {
+        if (visited.has(s.id)) continue;
+        visited.add(s.id);
+        const subChildren = byParent.get(s.id) || [];
+        ordered.push({ suite: s, depth, hasChildren: subChildren.length > 0 });
+        if (!collapsedSuites.has(s.id)) {
+          walk(s.id, depth + 1);
+        }
+      }
+    };
+    walk('', 0);
+    return { ordered, byParent };
+  }, [suites, collapsedSuites]);
+
+  const selectedSuiteAndDescendants = useMemo(() => {
+    if (!selectedSuiteId) return null;
+    const result = new Set<string>([selectedSuiteId]);
+    const queue = [selectedSuiteId];
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      const children = suiteTree.byParent.get(curr) || [];
+      for (const ch of children) {
+        if (!result.has(ch.id)) {
+          result.add(ch.id);
+          queue.push(ch.id);
+        }
+      }
+    }
+    return result;
+  }, [selectedSuiteId, suiteTree]);
+
   const filteredCases = useMemo(() => {
     return testCases.filter((tc) => {
-      if (selectedSuiteId && tc.suiteId !== selectedSuiteId) return false;
+      if (selectedSuiteAndDescendants && !selectedSuiteAndDescendants.has(tc.suiteId)) return false;
       if (priorityFilter !== 'ALL' && tc.priority !== priorityFilter) return false;
       if (flaggedOnly && !tc.needsExtension && !tc.reviewComment) return false;
       if (search.trim()) {
@@ -181,15 +238,17 @@ export function SuitesAndCasesView({
     if (!suiteName.trim()) return;
     const created = await api.createSuite({
       projectId: project.id,
+      ...(suiteParentId ? { parentSuiteId: suiteParentId } : {}),
       name: suiteName,
       description: suiteDesc,
     });
     setSuiteName('');
     setSuiteDesc('');
+    setSuiteParentId('');
     setShowSuiteModal(false);
     onSelectSuite(created.id);
     await onRefresh();
-    onToast(`Created suite "${created.name}"`);
+    onToast(`Created ${suiteParentId ? 'sub-suite' : 'suite'} "${created.name}"`);
   };
 
   const openNewCasePage = () => {
@@ -315,6 +374,27 @@ export function SuitesAndCasesView({
     await onRefresh();
     onToast(`Moved ${ids.length} test case${ids.length > 1 ? 's' : ''} to "${targetSuite?.name}"`);
   };
+
+  if (pageMode === 'ai') {
+    return (
+      <AiGenerateCasesPage
+        project={project}
+        initialRequirement={{
+          title: activeSuite?.name || '',
+          description: activeSuite?.description || '',
+          defaultSuiteId: activeSuite?.id || suites[0]?.id,
+        }}
+        aiConfig={aiConfig}
+        suites={suites}
+        testCases={testCases}
+        knowledgeDocs={knowledgeDocs}
+        onBack={() => setPageMode('list')}
+        onOpenAiSettings={() => onOpenAiSettings?.()}
+        onRefresh={onRefresh}
+        onToast={onToast}
+      />
+    );
+  }
 
   if (pageMode !== 'list') {
     return (
@@ -523,7 +603,10 @@ export function SuitesAndCasesView({
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">Test Case Suites</span>
           </div>
           <button
-            onClick={() => setShowSuiteModal(true)}
+            onClick={() => {
+              setSuiteParentId('');
+              setShowSuiteModal(true);
+            }}
             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/25 text-xs font-medium transition-colors"
             title="New Test Case Suite"
           >
@@ -554,10 +637,11 @@ export function SuitesAndCasesView({
             Drop cases onto a suite to move
           </div>
 
-          {suites.map((suite) => {
+          {suiteTree.ordered.map(({ suite, depth, hasChildren }) => {
             const count = testCases.filter((tc) => tc.suiteId === suite.id).length;
             const isSelected = selectedSuiteId === suite.id;
             const isDragOver = dragOverSuiteId === suite.id;
+            const isCollapsed = collapsedSuites.has(suite.id);
             const linkedStory = suite.jiraStoryId
               ? jiraStories.find((j) => j.id === suite.jiraStoryId)
               : undefined;
@@ -572,7 +656,8 @@ export function SuitesAndCasesView({
                 onDragLeave={() => setDragOverSuiteId(null)}
                 onDrop={(e) => handleDropOnSuite(e, suite.id)}
                 onClick={() => onSelectSuite(suite.id)}
-                className={`group cursor-pointer flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-all border ${
+                style={{ paddingLeft: `${10 + Math.min(depth, 4) * 14}px` }}
+                className={`group cursor-pointer flex items-center justify-between pr-2.5 py-2 rounded-xl text-sm transition-all border ${
                   isDragOver
                     ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 scale-[1.01]'
                     : isSelected
@@ -580,22 +665,57 @@ export function SuitesAndCasesView({
                       : 'text-slate-300 hover:bg-slate-800/60 border-transparent'
                 }`}
               >
-                <div className="min-w-0 pr-2">
-                  <div className="font-medium truncate flex items-center gap-1.5">
-                    <span className="truncate">{suite.name}</span>
-                  </div>
-                  {linkedStory && (
-                    <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/25">
-                      <Link2 className="w-2.5 h-2.5" />
-                      {linkedStory.storyKey}
-                    </span>
+                <div className="min-w-0 pr-2 flex items-start gap-1.5">
+                  {hasChildren ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCollapsedSuites((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(suite.id)) next.delete(suite.id);
+                          else next.add(suite.id);
+                          return next;
+                        });
+                      }}
+                      className="mt-0.5 p-0.5 rounded hover:bg-slate-700/60 text-slate-400 shrink-0"
+                      title={isCollapsed ? 'Expand sub-suites' : 'Collapse sub-suites'}
+                    >
+                      {isCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    </button>
+                  ) : (
+                    <span className="w-4 shrink-0" />
                   )}
+                  <div className="min-w-0">
+                    <div className="font-medium truncate flex items-center gap-1.5">
+                      <span className="truncate">{suite.name}</span>
+                    </div>
+                    {linkedStory && (
+                      <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/25">
+                        <Link2 className="w-2.5 h-2.5" />
+                        {linkedStory.storyKey}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
                   <span className="text-xs font-mono text-slate-400 bg-slate-800/80 px-1.5 py-0.5 rounded-md">
                     {count}
                   </span>
                   <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSuiteParentId(suite.id);
+                      setShowSuiteModal(true);
+                    }}
+                    className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-slate-500 hover:text-indigo-300 hover:bg-indigo-500/10 transition-all"
+                    title="Add sub-suite"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       setConfirmDeleteSuite(suite);
@@ -685,6 +805,14 @@ export function SuitesAndCasesView({
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
               Import Excel
+            </button>
+            <button
+              onClick={() => setPageMode('ai')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-purple-500/15 text-purple-300 border border-purple-500/30 hover:bg-purple-500/25 text-xs font-medium transition-colors"
+              title="Generate test cases with AI from a requirement or Knowledge Base"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              AI Generate
             </button>
             <button
               onClick={openNewCasePage}
@@ -968,8 +1096,23 @@ export function SuitesAndCasesView({
       )}
 
       {/* Modal: Create Suite */}
-      <Modal open={showSuiteModal} onClose={() => setShowSuiteModal(false)} title="Create Test Case Suite">
+      <Modal open={showSuiteModal} onClose={() => setShowSuiteModal(false)} title={suiteParentId ? 'Create Sub-Suite' : 'Create Test Case Suite'}>
         <form onSubmit={handleCreateSuite} className="space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">Parent Suite (Optional)</label>
+            <select
+              value={suiteParentId}
+              onChange={(e) => setSuiteParentId(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
+            >
+              <option value="">-- Top-Level Suite --</option>
+              {suites.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1">Suite Name *</label>
             <input

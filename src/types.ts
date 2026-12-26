@@ -18,6 +18,7 @@ export interface Project {
 export interface TestSuite {
   id: string;
   projectId: string;
+  parentSuiteId?: string;
   name: string;
   description: string;
   jiraStoryId?: string;
@@ -42,6 +43,8 @@ export interface TestCase {
   type: TestCaseType;
   status: TestCaseStatus;
   tags: string[];
+  testFormat?: 'steps' | 'gherkin';
+  gherkin?: string;
   steps: TestStep[];
   jiraStoryKey?: string;
   reviewComment?: string;
@@ -95,6 +98,13 @@ export interface ExecutionHistory {
   notes: string;
 }
 
+export interface JiraComment {
+  id: string;
+  author: string;
+  body: string;
+  createdAt: string;
+}
+
 export interface JiraStory {
   id: string;
   projectId: string;
@@ -102,11 +112,13 @@ export interface JiraStory {
   title: string;
   description: string;
   acceptanceCriteria: string[];
+  comments?: JiraComment[];
   epic: string;
   sprint: string;
   assignee: string;
   jiraStatus: JiraStatus;
-  jiraUrl: string;
+  jiraUrl?: string;
+  source?: 'jira' | 'manual';
   linkedSuiteId?: string;
   createdAt: string;
 }
@@ -118,6 +130,7 @@ export interface JiraConfig {
   apiTokenMasked?: string;
   hasToken?: boolean;
   defaultProjectKey?: string;
+  acceptanceCriteriaFieldId?: string;
   lastSyncedAt?: string;
 }
 

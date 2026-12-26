@@ -53,9 +53,12 @@ export function IntegrationsPage({ project, jiraConfig, aiConfig, onRefresh, onT
     email: jiraConfig?.email || '',
     apiToken: jiraConfig?.apiTokenMasked || '',
     defaultProjectKey: jiraConfig?.defaultProjectKey || project.key,
+    acceptanceCriteriaFieldId: jiraConfig?.acceptanceCriteriaFieldId || '',
   });
   const [showJiraToken, setShowJiraToken] = useState(false);
   const [jiraTestResult, setJiraTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [jiraFields, setJiraFields] = useState<Array<{ id: string; name: string; custom?: boolean }>>([]);
+  const [fetchingJiraFields, setFetchingJiraFields] = useState(false);
 
   useEffect(() => {
     setJiraForm({
@@ -63,8 +66,10 @@ export function IntegrationsPage({ project, jiraConfig, aiConfig, onRefresh, onT
       email: jiraConfig?.email || '',
       apiToken: jiraConfig?.apiTokenMasked || '',
       defaultProjectKey: jiraConfig?.defaultProjectKey || project.key,
+      acceptanceCriteriaFieldId: jiraConfig?.acceptanceCriteriaFieldId || '',
     });
     setJiraTestResult(null);
+    setJiraFields([]);
   }, [project.id, jiraConfig]);
 
   // AI Form
@@ -294,6 +299,64 @@ export function IntegrationsPage({ project, jiraConfig, aiConfig, onRefresh, onT
                 {showJiraToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
+          </div>
+          <div className="md:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <label className="text-xs font-medium text-slate-300">
+                Acceptance Criteria Custom Field (Optional)
+              </label>
+              <button
+                type="button"
+                disabled={fetchingJiraFields}
+                onClick={async () => {
+                  setFetchingJiraFields(true);
+                  setJiraTestResult(null);
+                  try {
+                    const res = await api.fetchJiraFields({
+                      projectId: project.id,
+                      baseUrl: jiraForm.baseUrl,
+                      email: jiraForm.email,
+                      apiToken: jiraForm.apiToken,
+                    });
+                    setJiraFields(res.fields || []);
+                    onToast(`Fetched ${res.fields?.length || 0} Jira fields`);
+                  } catch (err) {
+                    setJiraTestResult({
+                      ok: false,
+                      msg: err instanceof Error ? err.message : 'Failed to fetch Jira fields',
+                    });
+                  } finally {
+                    setFetchingJiraFields(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${fetchingJiraFields ? 'animate-spin' : ''}`} />
+                {fetchingJiraFields ? 'Fetching fields...' : 'Fetch Jira Fields'}
+              </button>
+            </div>
+            {jiraFields.length > 0 ? (
+              <select
+                value={jiraForm.acceptanceCriteriaFieldId}
+                onChange={(e) => setJiraForm({ ...jiraForm, acceptanceCriteriaFieldId: e.target.value })}
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
+              >
+                <option value="">-- None (skip custom AC extraction) --</option>
+                {jiraFields.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name} ({f.id})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                value={jiraForm.acceptanceCriteriaFieldId}
+                onChange={(e) => setJiraForm({ ...jiraForm, acceptanceCriteriaFieldId: e.target.value.trim() })}
+                placeholder="e.g., customfield_10042 (or click Fetch Jira Fields above)"
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-slate-100 focus:outline-none focus:border-blue-500"
+              />
+            )}
           </div>
         </div>
 

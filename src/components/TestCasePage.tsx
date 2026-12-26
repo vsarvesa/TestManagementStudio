@@ -76,6 +76,8 @@ export function TestCasePage({
     jiraStoryKey: string;
     needsExtension: boolean;
     reviewComment: string;
+    testFormat: 'steps' | 'gherkin';
+    gherkin: string;
     steps: TestStep[];
   }>(() => ({
     suiteId: testCase?.suiteId || defaultSuiteId || suites[0]?.id || '',
@@ -89,6 +91,8 @@ export function TestCasePage({
     jiraStoryKey: testCase?.jiraStoryKey || '',
     needsExtension: Boolean(testCase?.needsExtension),
     reviewComment: testCase?.reviewComment || '',
+    testFormat: testCase?.testFormat || 'steps',
+    gherkin: testCase?.gherkin || '',
     steps:
       testCase && testCase.steps.length > 0
         ? testCase.steps
@@ -142,6 +146,8 @@ export function TestCasePage({
       jiraStoryKey: testCase.jiraStoryKey || '',
       needsExtension: Boolean(testCase.needsExtension),
       reviewComment: testCase.reviewComment || '',
+      testFormat: testCase.testFormat || 'steps',
+      gherkin: testCase.gherkin || '',
       steps:
         testCase.steps.length > 0
           ? testCase.steps
@@ -167,6 +173,8 @@ export function TestCasePage({
         jiraStoryKey: form.jiraStoryKey.trim() || undefined,
         needsExtension: form.needsExtension,
         reviewComment: form.reviewComment.trim(),
+        testFormat: form.testFormat,
+        gherkin: form.gherkin.trim(),
         tags: form.tags
           .split(',')
           .map((t) => t.trim())
@@ -322,6 +330,50 @@ export function TestCasePage({
                   placeholder="Enter any required user state, test data, environment setup, or feature flags before Step 1..."
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-slate-100 focus:outline-none focus:border-amber-500"
                 />
+              </div>
+
+              {/* Steps / Gherkin Format Selector */}
+              <div className="p-5 rounded-2xl bg-slate-950/50 border border-slate-800/80 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                    Test Format
+                  </label>
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-900 border border-slate-800 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setForm({ ...form, testFormat: 'steps' })}
+                      className={`px-3 py-1 rounded-lg font-medium ${
+                        form.testFormat === 'steps' ? 'bg-indigo-600 text-white' : 'text-slate-400'
+                      }`}
+                    >
+                      Step-by-Step
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setForm({ ...form, testFormat: 'gherkin' })}
+                      className={`px-3 py-1 rounded-lg font-medium ${
+                        form.testFormat === 'gherkin' ? 'bg-emerald-600 text-white' : 'text-slate-400'
+                      }`}
+                    >
+                      Cucumber / Gherkin (BDD)
+                    </button>
+                  </div>
+                </div>
+
+                {form.testFormat === 'gherkin' && (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-emerald-300">
+                      Gherkin Feature / Scenario (Given / When / Then)
+                    </label>
+                    <textarea
+                      rows={8}
+                      value={form.gherkin}
+                      onChange={(e) => setForm({ ...form, gherkin: e.target.value })}
+                      placeholder={"Feature: User Checkout\n\n  Scenario: Complete checkout with valid Visa card\n    Given the user has an item in the cart\n    When the user pays with a valid Visa card\n    Then the order confirmation page is displayed"}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 font-mono text-xs text-emerald-200 leading-relaxed focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Steps Builder */}
@@ -603,6 +655,11 @@ export function TestCasePage({
                   <PriorityBadge priority={testCase.priority} />
                   <span className="text-xs px-2.5 py-0.5 rounded-lg bg-slate-800 text-slate-300">{testCase.type}</span>
                   <span className="text-xs px-2.5 py-0.5 rounded-lg bg-slate-800 text-slate-300">{testCase.status}</span>
+                  {testCase.testFormat === 'gherkin' && (
+                    <span className="text-xs font-mono px-2.5 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                      Gherkin BDD
+                    </span>
+                  )}
                   {testCase.jiraStoryKey && (
                     <span className="inline-flex items-center gap-1 text-xs font-mono px-2 py-0.5 rounded-lg bg-blue-500/15 text-blue-300 border border-blue-500/30">
                       <Link2 className="w-3 h-3" />
@@ -629,6 +686,16 @@ export function TestCasePage({
                   </div>
                 )}
               </div>
+
+              {/* Gherkin Block (when BDD) */}
+              {testCase.testFormat === 'gherkin' && testCase.gherkin && (
+                <div className="p-5 rounded-2xl bg-slate-950/50 border border-emerald-500/25 space-y-2.5">
+                  <h3 className="text-sm font-semibold text-emerald-300">Cucumber / Gherkin Scenario</h3>
+                  <pre className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 font-mono text-xs text-emerald-200 whitespace-pre-wrap leading-relaxed overflow-x-auto">
+                    {testCase.gherkin}
+                  </pre>
+                </div>
+              )}
 
               {/* Steps Table */}
               <div className="p-5 rounded-2xl bg-slate-950/50 border border-slate-800/80 space-y-3">

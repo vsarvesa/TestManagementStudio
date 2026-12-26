@@ -396,8 +396,11 @@ export function App() {
                 testCases={projectCases}
                 executionHistory={projectHistory}
                 jiraStories={projectJiraStories}
+                knowledgeDocs={projectKnowledgeDocs}
+                aiConfig={db.aiConfig}
                 selectedSuiteId={selectedSuiteId}
                 onSelectSuite={setSelectedSuiteId}
+                onOpenAiSettings={() => setActiveTab('settings')}
                 onRefresh={refresh}
                 onToast={showToast}
               />
@@ -439,6 +442,10 @@ export function App() {
               <KnowledgeBaseView
                 project={activeProject}
                 docs={projectKnowledgeDocs}
+                suites={projectSuites}
+                testCases={projectCases}
+                aiConfig={db.aiConfig}
+                onOpenAiSettings={() => setActiveTab('settings')}
                 onRefresh={refresh}
                 onToast={showToast}
               />

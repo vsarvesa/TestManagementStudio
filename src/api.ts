@@ -36,8 +36,13 @@ export const api = {
   deleteProject: (id: string) => request<{ ok: boolean }>(`/api/projects/${id}`, { method: 'DELETE' }),
 
   // Suites
-  createSuite: (data: { projectId: string; name: string; description: string; jiraStoryId?: string }) =>
-    request<TestSuite>('/api/suites', { method: 'POST', body: JSON.stringify(data) }),
+  createSuite: (data: {
+    projectId: string;
+    parentSuiteId?: string;
+    name: string;
+    description: string;
+    jiraStoryId?: string;
+  }) => request<TestSuite>('/api/suites', { method: 'POST', body: JSON.stringify(data) }),
   deleteSuite: (id: string) => request<{ ok: boolean }>(`/api/suites/${id}`, { method: 'DELETE' }),
 
   // Test Cases
@@ -117,15 +122,31 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data || {}),
     }),
-  saveJiraConfig: (data: { projectId: string; baseUrl: string; email: string; apiToken?: string; defaultProjectKey?: string }) =>
-    request<JiraConfig>('/api/jira-config', { method: 'POST', body: JSON.stringify(data) }),
+  saveJiraConfig: (data: {
+    projectId: string;
+    baseUrl: string;
+    email: string;
+    apiToken?: string;
+    defaultProjectKey?: string;
+    acceptanceCriteriaFieldId?: string;
+  }) => request<JiraConfig>('/api/jira-config', { method: 'POST', body: JSON.stringify(data) }),
   testJiraConfig: (data: { projectId: string; baseUrl: string; email: string; apiToken?: string }) =>
     request<{ ok: boolean; displayName: string; emailAddress: string }>('/api/jira-config/test', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+  fetchJiraFields: (data: { projectId: string; baseUrl?: string; email?: string; apiToken?: string }) =>
+    request<{ fields: Array<{ id: string; name: string; custom?: boolean }> }>('/api/jira-fields', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   syncJiraStories: (data: { projectId: string; jiraProjectKey?: string }) =>
     request<{ ok: boolean; syncedCount: number }>('/api/jira-stories/sync', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  fetchSelectedJiraStories: (data: { projectId: string; storyKeys?: string[]; jql?: string }) =>
+    request<{ ok: boolean; fetchedCount: number; stories: JiraStory[] }>('/api/jira-stories/fetch-selected', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
@@ -146,11 +167,15 @@ export const api = {
     storyId: string,
     data: {
       provider: AiProviderId;
+      format?: 'steps' | 'gherkin';
+      depthPreset?: 'smoke' | 'standard' | 'deep' | 'security';
+      includeTestData?: boolean;
       contextSuiteIds: string[];
       contextTestCaseIds?: string[];
       knowledgeDocIds?: string[];
       extraInstructions?: string;
-    }
+    },
+    signal?: AbortSignal
   ) =>
     request<{
       provider: string;
@@ -159,7 +184,57 @@ export const api = {
     }>(`/api/jira-stories/${storyId}/generate-cases`, {
       method: 'POST',
       body: JSON.stringify(data),
+      signal,
     }),
+  generateCasesFromRequirement: (
+    data: {
+      requirementTitle: string;
+      requirementText: string;
+      provider: AiProviderId;
+      format?: 'steps' | 'gherkin';
+      depthPreset?: 'smoke' | 'standard' | 'deep' | 'security';
+      includeTestData?: boolean;
+      contextSuiteIds: string[];
+      contextTestCaseIds?: string[];
+      knowledgeDocIds?: string[];
+      extraInstructions?: string;
+    },
+    signal?: AbortSignal
+  ) =>
+    request<{
+      provider: string;
+      model: string;
+      generatedCases: Array<Partial<TestCase> & { title: string }>;
+    }>('/api/ai/generate-cases', {
+      method: 'POST',
+      body: JSON.stringify(data),
+      signal,
+    }),
+  refineGeneratedCase: (data: {
+    provider: AiProviderId;
+    format?: 'steps' | 'gherkin';
+    testCase: Partial<TestCase> & { title: string };
+    instruction: string;
+  }) =>
+    request<{
+      provider: string;
+      model: string;
+      refinedCase: Partial<TestCase> & { title: string };
+    }>('/api/ai/refine-case', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  generateKnowledgeFromStory: (
+    storyId: string,
+    data: { provider: AiProviderId; mode: 'new' | 'extend'; targetDocId?: string }
+  ) =>
+    request<{ provider: string; model: string; content: string }>(
+      `/api/jira-stories/${storyId}/generate-knowledge`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    ),
 
   // Project Knowledge Base
   createKnowledgeDoc: (data: {

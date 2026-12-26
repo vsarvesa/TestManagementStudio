@@ -11,13 +11,20 @@ import {
   FolderPlus,
   ChevronDown,
   ChevronRight,
+  Upload,
+  Sparkles,
 } from 'lucide-react';
-import type { KnowledgeCategory, KnowledgeDoc, Project } from '../types';
+import type { AiIntegrationsConfig, KnowledgeCategory, KnowledgeDoc, Project, TestCase, TestSuite } from '../types';
+import { AiGenerateCasesPage } from './AiGenerateCasesPage';
 import { api } from '../api';
 
 interface Props {
   project: Project;
   docs: KnowledgeDoc[];
+  suites?: TestSuite[];
+  testCases?: TestCase[];
+  aiConfig?: AiIntegrationsConfig;
+  onOpenAiSettings?: () => void;
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -30,10 +37,20 @@ const CATEGORIES: KnowledgeCategory[] = [
   'Known Constraints',
 ];
 
-export function KnowledgeBaseView({ project, docs, onRefresh, onToast }: Props) {
+export function KnowledgeBaseView({
+  project,
+  docs,
+  suites = [],
+  testCases = [],
+  aiConfig,
+  onOpenAiSettings,
+  onRefresh,
+  onToast,
+}: Props) {
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(docs[0]?.id || null);
   const [isCreating, setIsCreating] = useState(false);
+  const [aiGenDoc, setAiGenDoc] = useState<KnowledgeDoc | null>(null);
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
   const [customFolders, setCustomFolders] = useState<string[]>([]);
   const [newFolderInput, setNewFolderInput] = useState('');
@@ -142,6 +159,27 @@ export function KnowledgeBaseView({ project, docs, onRefresh, onToast }: Props) 
     }
   };
 
+  if (aiGenDoc) {
+    return (
+      <AiGenerateCasesPage
+        project={project}
+        initialRequirement={{
+          title: aiGenDoc.title,
+          description: aiGenDoc.content,
+          knowledgeDocIds: [aiGenDoc.id],
+        }}
+        aiConfig={aiConfig}
+        suites={suites}
+        testCases={testCases}
+        knowledgeDocs={docs}
+        onBack={() => setAiGenDoc(null)}
+        onOpenAiSettings={() => onOpenAiSettings?.()}
+        onRefresh={onRefresh}
+        onToast={onToast}
+      />
+    );
+  }
+
   return (
     <div className="flex h-full min-h-0 gap-4">
       {/* Left: Folder Tree & Knowledge Skills */}
@@ -168,6 +206,45 @@ export function KnowledgeBaseView({ project, docs, onRefresh, onToast }: Props) 
               <Plus className="w-3.5 h-3.5" />
               Skill
             </button>
+            <label
+              title="Upload .md or .txt file into Knowledge Base"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <input
+                type="file"
+                accept=".md,.txt"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  if (file.size > 5 * 1024 * 1024) {
+                    onToast('File exceeds 5 MB limit');
+                    return;
+                  }
+                  const lower = file.name.toLowerCase();
+                  if (!lower.endsWith('.md') && !lower.endsWith('.txt')) {
+                    onToast('Only .md and .txt files are supported');
+                    return;
+                  }
+                  const content = await file.text();
+                  const title = file.name.replace(/\.(md|txt)$/i, '').trim() || file.name;
+                  const targetFolder = (isCreating ? form.folder : docs.find((d) => d.id === selectedId)?.folder) || allFolderNames[0] || 'General';
+                  const created = await api.createKnowledgeDoc({
+                    projectId: project.id,
+                    folder: targetFolder,
+                    title,
+                    category: 'Feature Spec',
+                    content: content.trim(),
+                  });
+                  await onRefresh();
+                  setIsCreating(false);
+                  setSelectedId(created.id);
+                  onToast(`Imported "${created.title}" into ${targetFolder}`);
+                }}
+              />
+            </label>
           </div>
         </div>
 
@@ -313,19 +390,29 @@ export function KnowledgeBaseView({ project, docs, onRefresh, onToast }: Props) 
               </div>
               <div className="flex items-center gap-2">
                 {!isCreating && activeDoc && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await api.deleteKnowledgeDoc(activeDoc.id);
-                      setSelectedId(null);
-                      await onRefresh();
-                      onToast(`Deleted "${activeDoc.title}"`);
-                    }}
-                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-medium"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Delete
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setAiGenDoc(activeDoc)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 border border-purple-500/30 text-xs font-medium"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Generate Test Cases
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.deleteKnowledgeDoc(activeDoc.id);
+                        setSelectedId(null);
+                        await onRefresh();
+                        onToast(`Deleted "${activeDoc.title}"`);
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-medium"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete
+                    </button>
+                  </>
                 )}
                 <button
                   type="submit"

@@ -13,6 +13,7 @@ import {
   Server,
   CheckSquare,
   Square,
+  Upload,
 } from 'lucide-react';
 import type {
   Milestone,
@@ -27,6 +28,7 @@ import type {
 import { ExecutionBadge, MilestoneStatusBadge, PriorityBadge } from './Badges';
 import { Modal } from './Modal';
 import { api } from '../api';
+import { parseCiReportFile, type ParsedCiTestResult } from '../utils/ciResultsParser';
 
 interface Props {
   project: Project;
@@ -92,6 +94,14 @@ export function MilestonesAndRegressionView({
   });
 
   const [showRegModal, setShowRegModal] = useState(false);
+  const [showCiModal, setShowCiModal] = useState(false);
+  const [ciFormat, setCiFormat] = useState('');
+  const [ciError, setCiError] = useState<string | null>(null);
+  const [ciImporting, setCiImporting] = useState(false);
+  const [ciExecutedBy, setCiExecutedBy] = useState('CI/CD Runner');
+  const [ciMatches, setCiMatches] = useState<
+    Array<{ parsed: ParsedCiTestResult; item: RegressionItem | null; tc: TestCase | null }>
+  >([]);
   const [regForm, setRegForm] = useState({
     name: '',
     description: '',
@@ -360,6 +370,19 @@ export function MilestonesAndRegressionView({
                       )}
                     </div>
                     <span className="text-xs font-mono text-slate-300">{stats.passRate}%</span>
+
+                    <button
+                      onClick={() => {
+                        setCiMatches([]);
+                        setCiFormat('');
+                        setCiError(null);
+                        setShowCiModal(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600/20 text-sky-300 border border-sky-500/30 hover:bg-sky-600/30 text-xs font-semibold"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      Import CI Results
+                    </button>
 
                     <button
                       onClick={() => {
@@ -823,6 +846,150 @@ export function MilestonesAndRegressionView({
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Modal: Import CI/CD Automated Results */}
+      <Modal
+        open={showCiModal}
+        onClose={() => setShowCiModal(false)}
+        title="Import CI/CD Automated Test Results"
+        subtitle="Supports JUnit XML, TestNG XML (testng-results.xml), and Cucumber JSON reports."
+        maxWidth="max-w-2xl"
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">
+                Upload Report File (.xml / .json)
+              </label>
+              <input
+                type="file"
+                accept=".xml,.json"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  setCiError(null);
+                  try {
+                    const parsed = await parseCiReportFile(file);
+                    setCiFormat(parsed.format);
+                    const matched = parsed.results.map((r) => {
+                      const normName = r.name.toLowerCase();
+                      let matchedItem: RegressionItem | null = null;
+                      let matchedTc: TestCase | null = null;
+                      for (const ri of activeRegItems) {
+                        const tc = testCases.find((t) => t.id === ri.testCaseId);
+                        if (!tc) continue;
+                        const keyHit = normName.includes(tc.caseKey.toLowerCase());
+                        const titleNorm = tc.title.toLowerCase();
+                        const titleHit =
+                          titleNorm === normName ||
+                          (titleNorm.length >= 6 && normName.includes(titleNorm)) ||
+                          (normName.length >= 6 && titleNorm.includes(normName));
+                        if (keyHit || titleHit) {
+                          matchedItem = ri;
+                          matchedTc = tc;
+                          break;
+                        }
+                      }
+                      return { parsed: r, item: matchedItem, tc: matchedTc };
+                    });
+                    setCiMatches(matched);
+                  } catch (err) {
+                    setCiMatches([]);
+                    setCiError(err instanceof Error ? err.message : 'Failed to parse CI report.');
+                  }
+                }}
+                className="w-full text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-sky-600/20 file:text-sky-300 hover:file:bg-sky-600/30 cursor-pointer"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">Executed By Label</label>
+              <input
+                type="text"
+                value={ciExecutedBy}
+                onChange={(e) => setCiExecutedBy(e.target.value)}
+                placeholder="CI/CD Runner"
+                className="w-full px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+              />
+            </div>
+          </div>
+
+          {ciError && (
+            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300">
+              {ciError}
+            </div>
+          )}
+
+          {ciMatches.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>
+                  Detected <span className="text-sky-300 font-semibold">{ciFormat}</span> —{' '}
+                  {ciMatches.filter((m) => m.item).length} matched / {ciMatches.length} total
+                </span>
+              </div>
+              <div className="max-h-64 overflow-y-auto divide-y divide-slate-800/70 rounded-xl border border-slate-800 bg-slate-950/60">
+                {ciMatches.map((m, idx) => (
+                  <div key={idx} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="text-slate-200 truncate">{m.parsed.name}</div>
+                      {m.tc ? (
+                        <div className="text-[11px] text-emerald-400 font-mono truncate">
+                          Matched: {m.tc.caseKey} — {m.tc.title}
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-slate-500">
+                          Unmatched (include TC-XXX key or matching title in test name)
+                        </div>
+                      )}
+                    </div>
+                    <ExecutionBadge status={m.parsed.status} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowCiModal(false)}
+              className="px-4 py-2 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={ciImporting || ciMatches.filter((m) => m.item).length === 0}
+              onClick={async () => {
+                const matchedOnly = ciMatches.filter((m) => m.item);
+                if (matchedOnly.length === 0) return;
+                setCiImporting(true);
+                try {
+                  for (const m of matchedOnly) {
+                    await api.executeRegressionItem(m.item!.id, {
+                      status: m.parsed.status,
+                      executedBy: ciExecutedBy.trim() || 'CI/CD Runner',
+                      notes: m.parsed.notes ? `[${ciFormat}] ${m.parsed.notes}` : `Imported from ${ciFormat}`,
+                      durationSec: m.parsed.durationSec,
+                    });
+                  }
+                  setShowCiModal(false);
+                  await onRefresh();
+                  onToast(`Imported ${matchedOnly.length} CI result${matchedOnly.length === 1 ? '' : 's'} into regression suite`);
+                } finally {
+                  setCiImporting(false);
+                }
+              }}
+              className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-xs font-semibold"
+            >
+              {ciImporting
+                ? 'Applying Results...'
+                : `Apply ${ciMatches.filter((m) => m.item).length} Matched Results`}
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

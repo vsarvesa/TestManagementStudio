@@ -9,6 +9,8 @@ export interface ParsedExcelTestCase {
   status: TestCaseStatus;
   tags: string[];
   jiraStoryKey?: string;
+  testFormat?: 'steps' | 'gherkin';
+  gherkin?: string;
   steps: TestStep[];
 }
 
@@ -60,8 +62,10 @@ export async function downloadExcelTemplate() {
       Status: 'Ready',
       Tags: 'auth, login, smoke',
       JiraStoryKey: 'AUTH-101',
+      TestFormat: 'steps',
       Steps:
         '1. Navigate to /login => Login form renders\n2. Enter valid credentials and click Sign In => User is redirected to dashboard',
+      Gherkin: '',
     },
     {
       Title: 'Verify invalid password shows inline error',
@@ -72,8 +76,10 @@ export async function downloadExcelTemplate() {
       Status: 'Ready',
       Tags: 'auth, negative',
       JiraStoryKey: '',
-      Steps:
-        '1. Enter valid email and wrong password => Error banner "Invalid credentials" appears',
+      TestFormat: 'gherkin',
+      Steps: '',
+      Gherkin:
+        'Feature: Login Validation\n  Scenario: Invalid password shows inline error\n    Given the user is on the /login page\n    When the user enters a valid email and an incorrect password\n    Then an error banner "Invalid credentials" should appear',
     },
   ];
 
@@ -86,10 +92,16 @@ export async function downloadExcelTemplate() {
     { Column: 'Status', Required: 'No', Format: 'Ready | Draft | Deprecated (default: Ready)' },
     { Column: 'Tags', Required: 'No', Format: 'Comma-separated tags (e.g. smoke, checkout)' },
     { Column: 'JiraStoryKey', Required: 'No', Format: 'Optional Jira key (e.g. ECOM-204)' },
+    { Column: 'TestFormat', Required: 'No', Format: 'steps | gherkin (default: steps)' },
     {
       Column: 'Steps',
       Required: 'No',
       Format: 'One step per line formatted as: Action => Expected Result (optional numbering like "1. " is supported)',
+    },
+    {
+      Column: 'Gherkin',
+      Required: 'No',
+      Format: 'Cucumber BDD Feature / Scenario / Given-When-Then block (used when TestFormat is gherkin)',
     },
   ];
 
@@ -104,6 +116,8 @@ export async function downloadExcelTemplate() {
     { wch: 10 },
     { wch: 22 },
     { wch: 14 },
+    { wch: 12 },
+    { wch: 60 },
     { wch: 60 },
   ];
   XLSX.utils.book_append_sheet(wb, wsCases, 'TestCases');
@@ -169,6 +183,14 @@ export async function parseExcelTestCases(file: File): Promise<ParsedExcelTestCa
       .slice(0, 15);
 
     const jiraStoryKey = String(get('JiraStoryKey') || '').trim().toUpperCase().slice(0, 32) || undefined;
+    const rawFormat = String(get('TestFormat') || '').trim().toLowerCase();
+    const gherkinCol = String(get('Gherkin') || '').trim().slice(0, 8000);
+    const stepsRaw = String(get('Steps') || '').trim();
+    const isGherkin =
+      rawFormat === 'gherkin' ||
+      (!rawFormat && Boolean(gherkinCol)) ||
+      (!rawFormat && /^(Feature:|Scenario:|Scenario Outline:)/i.test(stepsRaw));
+    const gherkin = isGherkin ? gherkinCol || stepsRaw.slice(0, 8000) : '';
 
     parsed.push({
       title,
@@ -179,7 +201,9 @@ export async function parseExcelTestCases(file: File): Promise<ParsedExcelTestCa
       status: normalizeEnum(get('Status'), VALID_STATUSES, 'Ready'),
       tags,
       jiraStoryKey,
-      steps: parseStepsCell(get('Steps')).slice(0, 50),
+      testFormat: isGherkin ? 'gherkin' : 'steps',
+      ...(gherkin ? { gherkin } : {}),
+      steps: isGherkin ? [] : parseStepsCell(stepsRaw).slice(0, 50),
     });
   }
 
@@ -205,11 +229,15 @@ export async function exportTestCasesToExcel(
     Status: tc.status,
     Tags: sanitizeSpreadsheetCell(tc.tags.join(', ')),
     JiraStoryKey: sanitizeSpreadsheetCell(tc.jiraStoryKey || ''),
+    TestFormat: tc.testFormat === 'gherkin' ? 'gherkin' : 'steps',
     Steps: sanitizeSpreadsheetCell(
-      tc.steps
-        .map((st, idx) => `${idx + 1}. ${st.action}${st.expected ? ` => ${st.expected}` : ''}`)
-        .join('\n')
+      tc.testFormat === 'gherkin'
+        ? ''
+        : tc.steps
+            .map((st, idx) => `${idx + 1}. ${st.action}${st.expected ? ` => ${st.expected}` : ''}`)
+            .join('\n')
     ),
+    Gherkin: sanitizeSpreadsheetCell(tc.testFormat === 'gherkin' ? tc.gherkin || '' : ''),
   }));
 
   const wb = XLSX.utils.book_new();
@@ -225,6 +253,8 @@ export async function exportTestCasesToExcel(
     { wch: 10 },
     { wch: 20 },
     { wch: 14 },
+    { wch: 12 },
+    { wch: 55 },
     { wch: 55 },
   ];
   XLSX.utils.book_append_sheet(wb, ws, 'TestCases');
@@ -262,9 +292,11 @@ export async function exportTestCasesToPdf(
     tc.title,
     tc.priority,
     tc.preconditions || '-',
-    tc.steps.length > 0
-      ? tc.steps.map((st, idx) => `${idx + 1}. ${st.action}${st.expected ? `\n   Expected: ${st.expected}` : ''}`).join('\n')
-      : '-',
+    tc.testFormat === 'gherkin' && tc.gherkin
+      ? tc.gherkin
+      : tc.steps.length > 0
+        ? tc.steps.map((st, idx) => `${idx + 1}. ${st.action}${st.expected ? `\n   Expected: ${st.expected}` : ''}`).join('\n')
+        : '-',
   ]);
 
   autoTable(doc, {

@@ -22,6 +22,7 @@ import {
   Flag,
   Folder,
   BookPlus,
+  Inbox,
 } from 'lucide-react';
 import type {
   AiIntegrationsConfig,
@@ -39,6 +40,7 @@ import type {
 import { JiraStatusBadge, PriorityBadge } from './Badges';
 import { Modal } from './Modal';
 import { AiGenerateCasesPage } from './AiGenerateCasesPage';
+import { JiraWorkbenchView } from './JiraWorkbenchView';
 import { api } from '../api';
 
 interface Props {
@@ -133,6 +135,63 @@ export function JiraStoriesView({
   const [showAiKeys, setShowAiKeys] = useState<Record<string, boolean>>({});
 
   const [aiGenStory, setAiGenStory] = useState<JiraStory | null>(null);
+  const [jiraSubPage, setJiraSubPage] = useState<'all' | 'workbench'>('all');
+  const [workbench, setWorkbench] = useState<{ queuedIds: string[]; inProgressIds: string[]; completedIds: string[] }>(() => {
+    try {
+      const raw = localStorage.getItem(`testcraft_jira_workbench_${project.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          queuedIds: Array.isArray(parsed.queuedIds) ? parsed.queuedIds : [],
+          inProgressIds: Array.isArray(parsed.inProgressIds) ? parsed.inProgressIds : [],
+          completedIds: Array.isArray(parsed.completedIds) ? parsed.completedIds : [],
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return { queuedIds: [], inProgressIds: [], completedIds: [] };
+  });
+
+  React.useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`testcraft_jira_workbench_${project.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        setWorkbench({
+          queuedIds: Array.isArray(parsed.queuedIds) ? parsed.queuedIds : [],
+          inProgressIds: Array.isArray(parsed.inProgressIds) ? parsed.inProgressIds : [],
+          completedIds: Array.isArray(parsed.completedIds) ? parsed.completedIds : [],
+        });
+      } else {
+        setWorkbench({ queuedIds: [], inProgressIds: [], completedIds: [] });
+      }
+    } catch {
+      setWorkbench({ queuedIds: [], inProgressIds: [], completedIds: [] });
+    }
+  }, [project.id]);
+
+  const updateWorkbench = (
+    updater: (prev: { queuedIds: string[]; inProgressIds: string[]; completedIds: string[] }) => {
+      queuedIds: string[];
+      inProgressIds: string[];
+      completedIds: string[];
+    }
+  ) => {
+    setWorkbench((prev) => {
+      const next = updater(prev);
+      try {
+        localStorage.setItem(`testcraft_jira_workbench_${project.id}`, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const pendingWorkbenchCount =
+    workbench.queuedIds.filter((id) => !workbench.inProgressIds.includes(id) && !workbench.completedIds.includes(id)).length +
+    workbench.inProgressIds.filter((id) => !workbench.completedIds.includes(id)).length;
 
   const openAiGenerateModal = (story: JiraStory) => {
     setAiGenStory(story);
@@ -143,6 +202,10 @@ export function JiraStoriesView({
 
   const [addCaseStory, setAddCaseStory] = useState<{ story: JiraStory; suite: TestSuite } | null>(null);
   const [kbStory, setKbStory] = useState<JiraStory | null>(null);
+  const [kbAiProvider, setKbAiProvider] = useState<AiProviderId>('builtin');
+  const [kbGenerating, setKbGenerating] = useState(false);
+  const [kbAiError, setKbAiError] = useState<string | null>(null);
+  const [kbAiMerged, setKbAiMerged] = useState(false);
   const [kbForm, setKbForm] = useState<{
     mode: 'new' | 'extend';
     targetDocId: string;
@@ -165,7 +228,22 @@ export function JiraStoriesView({
         ? `\n\nAcceptance Criteria:\n${story.acceptanceCriteria.map((ac, i) => `${i + 1}. ${ac}`).join('\n')}`
         : '';
     const prefilledContent = `[${story.storyKey}] ${story.title}${story.description ? `\n${story.description}` : ''}${acLines}`;
+    const preferred = aiConfig?.defaultProvider || 'gemini';
+    const hasPreferredKey =
+      preferred === 'gemini'
+        ? aiConfig?.gemini?.hasKey
+        : preferred === 'claude'
+          ? aiConfig?.claude?.hasKey
+          : preferred === 'openai'
+            ? aiConfig?.openai?.hasKey
+            : preferred === 'copilot'
+              ? aiConfig?.copilot?.hasKey
+              : preferred === 'local';
+
     setKbStory(story);
+    setKbAiProvider(hasPreferredKey ? preferred : 'builtin');
+    setKbAiError(null);
+    setKbAiMerged(false);
     setKbForm({
       mode: knowledgeDocs.length > 0 ? 'extend' : 'new',
       targetDocId: knowledgeDocs[0]?.id || '',
@@ -283,6 +361,20 @@ export function JiraStoriesView({
           testCases={testCases}
           knowledgeDocs={knowledgeDocs}
           onBack={() => setAiGenStory(null)}
+          onCasesImported={(storyId) => {
+            updateWorkbench((prev) => {
+              const wasInWorkbench =
+                prev.queuedIds.includes(storyId) ||
+                prev.inProgressIds.includes(storyId) ||
+                prev.completedIds.includes(storyId);
+              if (!wasInWorkbench) return prev;
+              return {
+                queuedIds: prev.queuedIds.filter((id) => id !== storyId),
+                inProgressIds: prev.inProgressIds.filter((id) => id !== storyId),
+                completedIds: prev.completedIds.includes(storyId) ? prev.completedIds : [storyId, ...prev.completedIds],
+              };
+            });
+          }}
           onOpenAiSettings={onOpenSettings}
           onRefresh={onRefresh}
           onToast={onToast}
@@ -311,6 +403,32 @@ export function JiraStoriesView({
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center bg-slate-950/90 border border-slate-800 rounded-xl p-1">
+            <button
+              type="button"
+              onClick={() => setJiraSubPage('all')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                jiraSubPage === 'all' ? 'bg-slate-800 text-slate-100' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              All Stories ({jiraStories.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setJiraSubPage('workbench')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                jiraSubPage === 'workbench' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Inbox className="w-3.5 h-3.5" />
+              Story Workbench
+              {pendingWorkbenchCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-white/15 font-mono text-[10px]">
+                  {pendingWorkbenchCount}
+                </span>
+              )}
+            </button>
+          </div>
           <button
             onClick={onOpenSettings}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium"
@@ -351,6 +469,64 @@ export function JiraStoriesView({
         </div>
       </div>
 
+      {jiraSubPage === 'workbench' ? (
+        <div className="flex-1 overflow-y-auto pb-2">
+          <JiraWorkbenchView
+            project={project}
+            jiraStories={jiraStories}
+            jiraConfig={jiraConfig}
+            suites={suites}
+            testCases={testCases}
+            queuedIds={workbench.queuedIds}
+            inProgressIds={workbench.inProgressIds}
+            completedIds={workbench.completedIds}
+            onAddToQueue={(storyIds) => {
+              updateWorkbench((prev) => {
+                const nextQueued = [...prev.queuedIds];
+                const nextInProgress = prev.inProgressIds.filter((id) => !storyIds.includes(id));
+                const nextCompleted = prev.completedIds.filter((id) => !storyIds.includes(id));
+                for (const id of storyIds) {
+                  if (!nextQueued.includes(id)) nextQueued.unshift(id);
+                }
+                return { queuedIds: nextQueued, inProgressIds: nextInProgress, completedIds: nextCompleted };
+              });
+            }}
+            onStartStory={(storyId) => {
+              updateWorkbench((prev) => ({
+                queuedIds: prev.queuedIds.filter((id) => id !== storyId),
+                inProgressIds: prev.inProgressIds.includes(storyId) ? prev.inProgressIds : [storyId, ...prev.inProgressIds],
+                completedIds: prev.completedIds.filter((id) => id !== storyId),
+              }));
+            }}
+            onMoveToQueue={(storyId) => {
+              updateWorkbench((prev) => ({
+                queuedIds: prev.queuedIds.includes(storyId) ? prev.queuedIds : [storyId, ...prev.queuedIds],
+                inProgressIds: prev.inProgressIds.filter((id) => id !== storyId),
+                completedIds: prev.completedIds.filter((id) => id !== storyId),
+              }));
+            }}
+            onRemoveFromWorkbench={(storyId) => {
+              updateWorkbench((prev) => ({
+                queuedIds: prev.queuedIds.filter((id) => id !== storyId),
+                inProgressIds: prev.inProgressIds.filter((id) => id !== storyId),
+                completedIds: prev.completedIds.filter((id) => id !== storyId),
+              }));
+            }}
+            onClearCompleted={() => {
+              updateWorkbench((prev) => ({
+                ...prev,
+                completedIds: [],
+              }));
+              onToast('Cleared completed stories from Workbench');
+            }}
+            onOpenGenerate={(story) => openAiGenerateModal(story)}
+            onOpenSuite={onOpenSuite}
+            onOpenSettings={onOpenSettings}
+            onRefresh={onRefresh}
+            onToast={onToast}
+          />
+        </div>
+      ) : (
       <div className="flex-1 overflow-y-auto grid grid-cols-1 xl:grid-cols-2 gap-4 pb-2 content-start">
         {jiraStories.map((story) => {
           const linkedSuite = story.linkedSuiteId
@@ -372,6 +548,11 @@ export function JiraStoriesView({
                       {story.storyKey}
                     </span>
                     <JiraStatusBadge status={story.jiraStatus} />
+                    {story.source === 'manual' && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+                        Manual
+                      </span>
+                    )}
                     <span className="text-[11px] text-slate-400">
                       {story.epic} • {story.sprint}
                     </span>
@@ -386,15 +567,17 @@ export function JiraStoriesView({
                       <BookPlus className="w-3 h-3" />
                       Save to KB
                     </button>
-                    <a
-                      href={story.jiraUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-slate-500 hover:text-blue-400 p-1"
-                      title="Open in Jira"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
+                    {story.source !== 'manual' && story.jiraUrl && (
+                      <a
+                        href={story.jiraUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-slate-500 hover:text-blue-400 p-1"
+                        title="Open in Jira"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
                   </div>
                 </div>
 
@@ -414,6 +597,23 @@ export function JiraStoriesView({
                       <div key={i} className="flex items-start gap-2 text-xs text-slate-300">
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
                         <span>{ac}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {story.comments && story.comments.length > 0 && (
+                  <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80 space-y-2 max-h-36 overflow-y-auto">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Jira Comments ({story.comments.length})
+                    </div>
+                    {story.comments.map((c) => (
+                      <div key={c.id} className="text-xs border-l-2 border-blue-500/40 pl-2.5 space-y-0.5">
+                        <div className="flex items-center justify-between text-[10px] text-slate-400">
+                          <span className="font-semibold text-slate-300">{c.author}</span>
+                          <span>{new Date(c.createdAt).toLocaleDateString()}</span>
+                        </div>
+                        <p className="text-slate-300 leading-relaxed">{c.body}</p>
                       </div>
                     ))}
                   </div>
@@ -509,21 +709,22 @@ export function JiraStoriesView({
           </div>
         )}
       </div>
+      )}
         </>
       )}
 
-      {/* Modal: Add Jira Story */}
-      <Modal open={showStoryModal} onClose={() => setShowStoryModal(false)} title="Add Jira User Story" maxWidth="max-w-xl">
+      {/* Modal: Add User Story (Manual) */}
+      <Modal open={showStoryModal} onClose={() => setShowStoryModal(false)} title="Add User Story" maxWidth="max-w-xl">
         <form onSubmit={handleCreateStory} className="space-y-4">
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">Jira Key *</label>
+              <label className="block text-xs font-medium text-slate-300 mb-1">Story Key *</label>
               <input
                 type="text"
                 required
                 value={storyForm.storyKey}
                 onChange={(e) => setStoryForm({ ...storyForm, storyKey: e.target.value })}
-                placeholder="e.g., ECOM-245"
+                placeholder="e.g., US-101"
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-100 font-mono focus:outline-none focus:border-blue-500"
               />
             </div>
@@ -744,13 +945,13 @@ export function JiraStoriesView({
         </form>
       </Modal>
 
-      {/* Modal: Create or Extend Knowledge Base from Jira User Story */}
+      {/* Modal: Create or Extend Knowledge Base from Jira User Story (with AI) */}
       <Modal
         open={Boolean(kbStory)}
         onClose={() => setKbStory(null)}
         title={`Save ${kbStory?.storyKey} to Knowledge Base`}
         subtitle={kbStory?.title}
-        maxWidth="max-w-xl"
+        maxWidth="max-w-2xl"
       >
         <form
           onSubmit={async (e) => {
@@ -759,13 +960,15 @@ export function JiraStoriesView({
             if (kbForm.mode === 'extend' && kbForm.targetDocId) {
               const target = knowledgeDocs.find((d) => d.id === kbForm.targetDocId);
               if (!target) return;
-              const merged = target.content
-                ? `${target.content}\n\n${kbForm.content.trim()}`
-                : kbForm.content.trim();
-              await api.updateKnowledgeDoc(target.id, { content: merged });
+              const nextContent = kbAiMerged
+                ? kbForm.content.trim()
+                : target.content
+                  ? `${target.content}\n\n${kbForm.content.trim()}`
+                  : kbForm.content.trim();
+              await api.updateKnowledgeDoc(target.id, { content: nextContent });
               setKbStory(null);
               await onRefresh();
-              onToast(`Extended "${target.title}" with ${kbStory.storyKey}`);
+              onToast(`Updated "${target.title}" with ${kbStory.storyKey}`);
             } else {
               if (!kbForm.title.trim()) return;
               const created = await api.createKnowledgeDoc({
@@ -786,7 +989,10 @@ export function JiraStoriesView({
             <div className="flex items-center gap-2 text-xs">
               <button
                 type="button"
-                onClick={() => setKbForm({ ...kbForm, mode: 'extend' })}
+                onClick={() => {
+                  setKbForm({ ...kbForm, mode: 'extend' });
+                  setKbAiMerged(false);
+                }}
                 className={`px-3 py-1.5 rounded-lg font-medium ${
                   kbForm.mode === 'extend' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'
                 }`}
@@ -795,7 +1001,10 @@ export function JiraStoriesView({
               </button>
               <button
                 type="button"
-                onClick={() => setKbForm({ ...kbForm, mode: 'new' })}
+                onClick={() => {
+                  setKbForm({ ...kbForm, mode: 'new' });
+                  setKbAiMerged(false);
+                }}
                 className={`px-3 py-1.5 rounded-lg font-medium ${
                   kbForm.mode === 'new' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'
                 }`}
@@ -805,12 +1014,76 @@ export function JiraStoriesView({
             </div>
           )}
 
+          {/* AI Assistant Bar for Drafting / Smart-Merging Knowledge */}
+          <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/25 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" />
+              <select
+                value={kbAiProvider}
+                onChange={(e) => setKbAiProvider(e.target.value as AiProviderId)}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
+              >
+                <option value="gemini">Gemini ({aiConfig?.gemini?.model || 'gemini-2.5-flash'})</option>
+                <option value="claude">Claude ({aiConfig?.claude?.model || 'claude-3-5-sonnet-latest'})</option>
+                <option value="openai">OpenAI ({aiConfig?.openai?.model || 'gpt-4o'})</option>
+                <option value="copilot">GitHub Copilot ({aiConfig?.copilot?.model || 'gpt-4o'})</option>
+                <option value="local">Local LLM ({aiConfig?.local?.model || 'llama3.2'})</option>
+                <option value="builtin">Built-in Formatter</option>
+              </select>
+            </div>
+
+            <button
+              type="button"
+              disabled={kbGenerating}
+              onClick={async () => {
+                if (!kbStory) return;
+                setKbGenerating(true);
+                setKbAiError(null);
+                try {
+                  const res = await api.generateKnowledgeFromStory(kbStory.id, {
+                    provider: kbAiProvider,
+                    mode: kbForm.mode,
+                    targetDocId: kbForm.mode === 'extend' ? kbForm.targetDocId : undefined,
+                  });
+                  setKbForm((f) => ({ ...f, content: res.content }));
+                  if (kbForm.mode === 'extend') setKbAiMerged(true);
+                  onToast(
+                    kbForm.mode === 'extend'
+                      ? `Smart-merged with ${res.provider} / ${res.model}`
+                      : `Drafted with ${res.provider} / ${res.model}`
+                  );
+                } catch (err) {
+                  setKbAiError(err instanceof Error ? err.message : 'AI knowledge generation failed');
+                } finally {
+                  setKbGenerating(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {kbGenerating
+                ? 'Synthesizing...'
+                : kbForm.mode === 'extend'
+                  ? 'Smart-Merge Existing + Story with AI'
+                  : 'Draft Knowledge Skill with AI'}
+            </button>
+          </div>
+
+          {kbAiError && (
+            <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300">
+              {kbAiError}
+            </div>
+          )}
+
           {kbForm.mode === 'extend' && knowledgeDocs.length > 0 ? (
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">Select Existing Knowledge Skill *</label>
               <select
                 value={kbForm.targetDocId}
-                onChange={(e) => setKbForm({ ...kbForm, targetDocId: e.target.value })}
+                onChange={(e) => {
+                  setKbForm({ ...kbForm, targetDocId: e.target.value });
+                  setKbAiMerged(false);
+                }}
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
               >
                 {knowledgeDocs.map((d) => (
@@ -861,10 +1134,14 @@ export function JiraStoriesView({
 
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1">
-              {kbForm.mode === 'extend' ? 'Content to Append *' : 'Knowledge Content *'}
+              {kbForm.mode === 'extend'
+                ? kbAiMerged
+                  ? 'AI-Merged Knowledge Skill (Replaces existing doc on save) *'
+                  : 'Content to Append (or click Smart-Merge with AI above) *'
+                : 'Knowledge Content *'}
             </label>
             <textarea
-              rows={6}
+              rows={8}
               required
               value={kbForm.content}
               onChange={(e) => setKbForm({ ...kbForm, content: e.target.value })}
@@ -884,7 +1161,11 @@ export function JiraStoriesView({
               type="submit"
               className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
             >
-              {kbForm.mode === 'extend' ? 'Extend Knowledge Skill' : 'Create Knowledge Skill'}
+              {kbForm.mode === 'extend'
+                ? kbAiMerged
+                  ? 'Save Merged Knowledge Skill'
+                  : 'Append to Knowledge Skill'
+                : 'Create Knowledge Skill'}
             </button>
           </div>
         </form>
