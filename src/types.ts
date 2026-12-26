@@ -121,7 +121,7 @@ export interface JiraConfig {
   lastSyncedAt?: string;
 }
 
-export type AiProviderId = 'gemini' | 'claude' | 'copilot' | 'builtin';
+export type AiProviderId = 'gemini' | 'claude' | 'openai' | 'copilot' | 'builtin';
 
 export interface AiProviderSetting {
   model: string;
@@ -133,6 +133,7 @@ export interface AiIntegrationsConfig {
   defaultProvider: AiProviderId;
   gemini: AiProviderSetting;
   claude: AiProviderSetting;
+  openai: AiProviderSetting;
   copilot: AiProviderSetting;
 }
 

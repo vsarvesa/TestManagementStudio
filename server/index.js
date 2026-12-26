@@ -125,6 +125,7 @@ function sanitizeAiConfig(ai) {
     defaultProvider: 'gemini',
     gemini: { model: 'gemini-2.5-flash', apiKey: '' },
     claude: { model: 'claude-3-5-sonnet-latest', apiKey: '' },
+    openai: { model: 'gpt-4o', apiKey: '' },
     copilot: { model: 'gpt-4o', apiKey: '' },
   };
   const cfg = ai || {};
@@ -141,6 +142,7 @@ function sanitizeAiConfig(ai) {
     defaultProvider: cfg.defaultProvider || defaults.defaultProvider,
     gemini: mask('gemini', defaults.gemini),
     claude: mask('claude', defaults.claude),
+    openai: mask('openai', defaults.openai),
     copilot: mask('copilot', defaults.copilot),
   };
 }
@@ -868,11 +870,11 @@ app.delete('/api/knowledge/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-// --- AI Integrations (Gemini, Claude, GitHub Copilot) ---
+// --- AI Integrations (Gemini, Claude, OpenAI, GitHub Copilot) ---
 app.post('/api/ai-config', (req, res) => {
   const db = loadDb();
   const prev = db.aiConfig || {};
-  const { defaultProvider = 'gemini', gemini = {}, claude = {}, copilot = {} } = req.body;
+  const { defaultProvider = 'gemini', gemini = {}, claude = {}, openai = {}, copilot = {} } = req.body;
 
   const mergeProvider = (incoming, existing, defaultModel) => {
     const rawKey = incoming.apiKey;
@@ -890,6 +892,7 @@ app.post('/api/ai-config', (req, res) => {
     defaultProvider,
     gemini: mergeProvider(gemini, prev.gemini, 'gemini-2.5-flash'),
     claude: mergeProvider(claude, prev.claude, 'claude-3-5-sonnet-latest'),
+    openai: mergeProvider(openai, prev.openai, 'gpt-4o'),
     copilot: mergeProvider(copilot, prev.copilot, 'gpt-4o'),
   };
   saveDb(db);
@@ -918,7 +921,17 @@ app.post('/api/ai-models', async (req, res) => {
       }
       const data = await resp.json();
       const models = (data.models || [])
-        .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+        .filter((m) => {
+          const id = String(m.name || '').replace(/^models\//, '').toLowerCase();
+          const desc = String(m.description || '').toLowerCase();
+          const supportsGen =
+            Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent');
+          if (!supportsGen) return false;
+          if (/deprecated|discontinued|legacy|retired/.test(desc)) return false;
+          if (/^(gemini-1\.|gemini-2\.0|embedding|aqa|imagen|veo)/.test(id)) return false;
+          if (/(tts|native-audio|robotics|computer-use|image-generation)/.test(id)) return false;
+          return id.startsWith('gemini-');
+        })
         .map((m) => ({
           id: String(m.name || '').replace(/^models\//, ''),
           name: m.displayName || String(m.name || '').replace(/^models\//, ''),
@@ -938,10 +951,36 @@ app.post('/api/ai-models', async (req, res) => {
         return res.status(resp.status).json({ error: `Claude models error (${resp.status}): ${text.slice(0, 180)}` });
       }
       const data = await resp.json();
-      const models = (data.data || []).map((m) => ({
-        id: m.id,
-        name: m.display_name || m.id,
-      }));
+      const models = (data.data || [])
+        .filter((m) => !/^(claude-2|claude-3-(opus|sonnet|haiku)-2024)/i.test(String(m.id || '')))
+        .map((m) => ({
+          id: m.id,
+          name: m.display_name || m.id,
+        }));
+      return res.json({ models });
+    }
+
+    if (provider === 'openai') {
+      const resp = await fetch('https://api.openai.com/v1/models', {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          Accept: 'application/json',
+        },
+      });
+      if (!resp.ok) {
+        const text = await resp.text();
+        return res.status(resp.status).json({ error: `OpenAI models error (${resp.status}): ${text.slice(0, 180)}` });
+      }
+      const data = await resp.json();
+      const models = (data.data || [])
+        .filter((m) => {
+          const id = String(m.id || '').toLowerCase();
+          if (!/^(gpt-4|gpt-5|o1|o3|o4|chatgpt-)/.test(id)) return false;
+          if (/(audio|realtime|transcribe|tts|instruct|search|image|vision-preview)/.test(id)) return false;
+          return true;
+        })
+        .map((m) => ({ id: m.id, name: m.id }))
+        .sort((a, b) => a.id.localeCompare(b.id));
       return res.json({ models });
     }
 
@@ -958,10 +997,15 @@ app.post('/api/ai-models', async (req, res) => {
       }
       const data = await resp.json();
       const list = Array.isArray(data) ? data : data.data || data.models || [];
-      const models = list.map((m) => ({
-        id: m.name || m.id,
-        name: m.friendlyName || m.friendly_name || m.name || m.id,
-      }));
+      const models = list
+        .filter((m) => {
+          const task = String(m.task || '').toLowerCase();
+          return !task || task === 'chat-completion' || task === 'chat';
+        })
+        .map((m) => ({
+          id: m.name || m.id,
+          name: m.friendlyName || m.friendly_name || m.name || m.id,
+        }));
       return res.json({ models });
     }
 
@@ -1199,6 +1243,29 @@ Return ONLY a valid JSON array (no markdown, no explanation) where each element 
       }
       const data = await resp.json();
       rawOutput = data?.content?.[0]?.text || '';
+    } else if (provider === 'openai') {
+      const model = aiCfg.model || 'gpt-4o';
+      const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${aiApiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.3,
+          messages: [
+            { role: 'system', content: 'You are a senior QA Engineer who outputs strictly JSON arrays.' },
+            { role: 'user', content: prompt },
+          ],
+        }),
+      });
+      if (!resp.ok) {
+        const errText = await resp.text();
+        return res.status(resp.status).json({ error: `OpenAI error (${resp.status}): ${errText.slice(0, 200)}` });
+      }
+      const data = await resp.json();
+      rawOutput = data?.choices?.[0]?.message?.content || '';
     } else if (provider === 'copilot') {
       const model = aiCfg.model || 'gpt-4o';
       const resp = await fetch('https://models.inference.ai.azure.com/chat/completions', {

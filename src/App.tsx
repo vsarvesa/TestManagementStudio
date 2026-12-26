@@ -15,6 +15,7 @@ import {
   Search,
   BookOpen,
   ArrowLeft,
+  Settings,
 } from 'lucide-react';
 import type { StudioDatabase } from './types';
 import { api } from './api';
@@ -25,9 +26,10 @@ import { MilestonesAndRegressionView } from './components/MilestonesAndRegressio
 import { JiraStoriesView } from './components/JiraStoriesView';
 import { HistoryView } from './components/HistoryView';
 import { KnowledgeBaseView } from './components/KnowledgeBaseView';
+import { IntegrationsPage } from './components/IntegrationsPage';
 import { Modal } from './components/Modal';
 
-type Tab = 'dashboard' | 'suites' | 'milestones' | 'jira' | 'knowledge' | 'history';
+type Tab = 'dashboard' | 'suites' | 'milestones' | 'jira' | 'knowledge' | 'history' | 'settings';
 type StudioVibe = 'dark' | 'light';
 
 const PROJECT_COLORS = ['#6366f1', '#10b981', '#0ea5e9', '#f59e0b', '#ec4899', '#8b5cf6'];
@@ -281,6 +283,7 @@ export function App() {
               { id: 'jira' as Tab, label: 'Jira User Stories', icon: Link2, count: projectJiraStories.length },
               { id: 'knowledge' as Tab, label: 'Knowledge Base', icon: BookOpen, count: projectKnowledgeDocs.length },
               { id: 'history' as Tab, label: 'Execution History', icon: History, count: projectHistory.length },
+              { id: 'settings' as Tab, label: 'Integrations & Settings', icon: Settings, count: null as number | null },
             ].map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -427,6 +430,7 @@ export function App() {
                   setSelectedSuiteId(suiteId);
                   setActiveTab('suites');
                 }}
+                onOpenSettings={() => setActiveTab('settings')}
                 onToast={showToast}
               />
             )}
@@ -441,6 +445,16 @@ export function App() {
             )}
 
             {activeTab === 'history' && <HistoryView history={projectHistory} testCases={projectCases} />}
+
+            {activeTab === 'settings' && (
+              <IntegrationsPage
+                project={activeProject}
+                jiraConfig={db.jiraConfigs?.[activeProject.id]}
+                aiConfig={db.aiConfig}
+                onRefresh={refresh}
+                onToast={showToast}
+              />
+            )}
           </div>
       </main>
       </div>

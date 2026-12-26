@@ -54,9 +54,11 @@ export function AiGenerateCasesPage({
       ? aiConfig?.gemini?.hasKey
       : preferred === 'claude'
         ? aiConfig?.claude?.hasKey
-        : preferred === 'copilot'
-          ? aiConfig?.copilot?.hasKey
-          : false;
+        : preferred === 'openai'
+          ? aiConfig?.openai?.hasKey
+          : preferred === 'copilot'
+            ? aiConfig?.copilot?.hasKey
+            : false;
 
   const [step, setStep] = useState<'context' | 'review'>('context');
   const [genProvider, setGenProvider] = useState<AiProviderId>(hasPreferredKey ? preferred : 'builtin');
@@ -256,6 +258,9 @@ export function AiGenerateCasesPage({
                   </option>
                   <option value="claude">
                     Anthropic Claude {aiConfig?.claude?.hasKey ? `(${aiConfig.claude.model})` : '(Key not set)'}
+                  </option>
+                  <option value="openai">
+                    OpenAI {aiConfig?.openai?.hasKey ? `(${aiConfig.openai.model})` : '(Key not set)'}
                   </option>
                   <option value="copilot">
                     GitHub Copilot {aiConfig?.copilot?.hasKey ? `(${aiConfig.copilot.model})` : '(Key not set)'}

@@ -133,9 +133,10 @@ export const api = {
     defaultProvider: AiProviderId;
     gemini: { model: string; apiKey?: string };
     claude: { model: string; apiKey?: string };
+    openai: { model: string; apiKey?: string };
     copilot: { model: string; apiKey?: string };
   }) => request<AiIntegrationsConfig>('/api/ai-config', { method: 'POST', body: JSON.stringify(data) }),
-  fetchAiModels: (data: { provider: 'gemini' | 'claude' | 'copilot'; apiKey?: string }) =>
+  fetchAiModels: (data: { provider: 'gemini' | 'claude' | 'openai' | 'copilot'; apiKey?: string }) =>
     request<{ models: Array<{ id: string; name: string }> }>('/api/ai-models', {
       method: 'POST',
       body: JSON.stringify(data),
