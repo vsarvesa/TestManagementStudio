@@ -21,6 +21,7 @@ import {
   ChevronRight,
   Flag,
   Folder,
+  BookPlus,
 } from 'lucide-react';
 import type {
   AiIntegrationsConfig,
@@ -28,6 +29,7 @@ import type {
   JiraConfig,
   JiraStatus,
   JiraStory,
+  KnowledgeCategory,
   KnowledgeDoc,
   Priority,
   Project,
@@ -140,6 +142,39 @@ export function JiraStoriesView({
   const [generateFromAC, setGenerateFromAC] = useState(true);
 
   const [addCaseStory, setAddCaseStory] = useState<{ story: JiraStory; suite: TestSuite } | null>(null);
+  const [kbStory, setKbStory] = useState<JiraStory | null>(null);
+  const [kbForm, setKbForm] = useState<{
+    mode: 'new' | 'extend';
+    targetDocId: string;
+    folder: string;
+    title: string;
+    category: KnowledgeCategory;
+    content: string;
+  }>({
+    mode: 'new',
+    targetDocId: '',
+    folder: 'General',
+    title: '',
+    category: 'Feature Spec',
+    content: '',
+  });
+
+  const openSaveToKbModal = (story: JiraStory) => {
+    const acLines =
+      story.acceptanceCriteria.length > 0
+        ? `\n\nAcceptance Criteria:\n${story.acceptanceCriteria.map((ac, i) => `${i + 1}. ${ac}`).join('\n')}`
+        : '';
+    const prefilledContent = `[${story.storyKey}] ${story.title}${story.description ? `\n${story.description}` : ''}${acLines}`;
+    setKbStory(story);
+    setKbForm({
+      mode: knowledgeDocs.length > 0 ? 'extend' : 'new',
+      targetDocId: knowledgeDocs[0]?.id || '',
+      folder: story.epic && story.epic !== 'Backlog' ? story.epic : 'General',
+      title: `${story.storyKey}: ${story.title}`,
+      category: 'Feature Spec',
+      content: prefilledContent,
+    });
+  };
   const [caseForm, setCaseForm] = useState({
     title: '',
     description: '',
@@ -341,15 +376,26 @@ export function JiraStoriesView({
                       {story.epic} • {story.sprint}
                     </span>
                   </div>
-                  <a
-                    href={story.jiraUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-slate-500 hover:text-blue-400 p-1"
-                    title="Open in Jira"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openSaveToKbModal(story)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/25 text-[11px] font-medium"
+                      title="Create or extend Knowledge Base skill from this story"
+                    >
+                      <BookPlus className="w-3 h-3" />
+                      Save to KB
+                    </button>
+                    <a
+                      href={story.jiraUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-slate-500 hover:text-blue-400 p-1"
+                      title="Open in Jira"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
                 </div>
 
                 <div>
@@ -693,6 +739,152 @@ export function JiraStoriesView({
               className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
             >
               Add Test Case
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Create or Extend Knowledge Base from Jira User Story */}
+      <Modal
+        open={Boolean(kbStory)}
+        onClose={() => setKbStory(null)}
+        title={`Save ${kbStory?.storyKey} to Knowledge Base`}
+        subtitle={kbStory?.title}
+        maxWidth="max-w-xl"
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!kbStory) return;
+            if (kbForm.mode === 'extend' && kbForm.targetDocId) {
+              const target = knowledgeDocs.find((d) => d.id === kbForm.targetDocId);
+              if (!target) return;
+              const merged = target.content
+                ? `${target.content}\n\n${kbForm.content.trim()}`
+                : kbForm.content.trim();
+              await api.updateKnowledgeDoc(target.id, { content: merged });
+              setKbStory(null);
+              await onRefresh();
+              onToast(`Extended "${target.title}" with ${kbStory.storyKey}`);
+            } else {
+              if (!kbForm.title.trim()) return;
+              const created = await api.createKnowledgeDoc({
+                projectId: project.id,
+                folder: kbForm.folder.trim() || 'General',
+                title: kbForm.title.trim(),
+                category: kbForm.category,
+                content: kbForm.content.trim(),
+              });
+              setKbStory(null);
+              await onRefresh();
+              onToast(`Created Knowledge Skill "${created.title}"`);
+            }
+          }}
+          className="space-y-4"
+        >
+          {knowledgeDocs.length > 0 && (
+            <div className="flex items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setKbForm({ ...kbForm, mode: 'extend' })}
+                className={`px-3 py-1.5 rounded-lg font-medium ${
+                  kbForm.mode === 'extend' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'
+                }`}
+              >
+                Extend Existing Knowledge Skill
+              </button>
+              <button
+                type="button"
+                onClick={() => setKbForm({ ...kbForm, mode: 'new' })}
+                className={`px-3 py-1.5 rounded-lg font-medium ${
+                  kbForm.mode === 'new' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'
+                }`}
+              >
+                Create New Knowledge Skill
+              </button>
+            </div>
+          )}
+
+          {kbForm.mode === 'extend' && knowledgeDocs.length > 0 ? (
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">Select Existing Knowledge Skill *</label>
+              <select
+                value={kbForm.targetDocId}
+                onChange={(e) => setKbForm({ ...kbForm, targetDocId: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
+              >
+                {knowledgeDocs.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.folder ? `${d.folder} / ${d.title}` : d.title} ({d.category})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Folder *</label>
+                <input
+                  type="text"
+                  required
+                  value={kbForm.folder}
+                  onChange={(e) => setKbForm({ ...kbForm, folder: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Skill Title *</label>
+                <input
+                  type="text"
+                  required
+                  value={kbForm.title}
+                  onChange={(e) => setKbForm({ ...kbForm, title: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Category</label>
+                <select
+                  value={kbForm.category}
+                  onChange={(e) => setKbForm({ ...kbForm, category: e.target.value as KnowledgeCategory })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="Feature Spec">Feature Spec</option>
+                  <option value="Business Rules">Business Rules</option>
+                  <option value="Architecture">Architecture</option>
+                  <option value="API / Integration">API / Integration</option>
+                  <option value="Known Constraints">Known Constraints</option>
+                </select>
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">
+              {kbForm.mode === 'extend' ? 'Content to Append *' : 'Knowledge Content *'}
+            </label>
+            <textarea
+              rows={6}
+              required
+              value={kbForm.content}
+              onChange={(e) => setKbForm({ ...kbForm, content: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100 leading-relaxed focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setKbStory(null)}
+              className="px-4 py-2 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+            >
+              {kbForm.mode === 'extend' ? 'Extend Knowledge Skill' : 'Create Knowledge Skill'}
             </button>
           </div>
         </form>

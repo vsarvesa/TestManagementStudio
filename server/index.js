@@ -127,6 +127,7 @@ function sanitizeAiConfig(ai) {
     claude: { model: 'claude-3-5-sonnet-latest', apiKey: '' },
     openai: { model: 'gpt-4o', apiKey: '' },
     copilot: { model: 'gpt-4o', apiKey: '' },
+    local: { baseUrl: 'http://127.0.0.1:11434', model: 'llama3.2' },
   };
   const cfg = ai || {};
   const mask = (p, def) => {
@@ -138,12 +139,18 @@ function sanitizeAiConfig(ai) {
       apiKeyMasked: key ? `••••${key.slice(-4)}` : '',
     };
   };
+  const localItem = cfg.local || {};
   return {
     defaultProvider: cfg.defaultProvider || defaults.defaultProvider,
     gemini: mask('gemini', defaults.gemini),
     claude: mask('claude', defaults.claude),
     openai: mask('openai', defaults.openai),
     copilot: mask('copilot', defaults.copilot),
+    local: {
+      baseUrl: normalizeBaseUrl(localItem.baseUrl || defaults.local.baseUrl),
+      model: localItem.model || defaults.local.model,
+      hasKey: Boolean(localItem.baseUrl || defaults.local.baseUrl),
+    },
   };
 }
 
@@ -870,11 +877,11 @@ app.delete('/api/knowledge/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-// --- AI Integrations (Gemini, Claude, OpenAI, GitHub Copilot) ---
+// --- AI Integrations (Gemini, Claude, OpenAI, GitHub Copilot, Local LLM) ---
 app.post('/api/ai-config', (req, res) => {
   const db = loadDb();
   const prev = db.aiConfig || {};
-  const { defaultProvider = 'gemini', gemini = {}, claude = {}, openai = {}, copilot = {} } = req.body;
+  const { defaultProvider = 'gemini', gemini = {}, claude = {}, openai = {}, copilot = {}, local = {} } = req.body;
 
   const mergeProvider = (incoming, existing, defaultModel) => {
     const rawKey = incoming.apiKey;
@@ -894,6 +901,10 @@ app.post('/api/ai-config', (req, res) => {
     claude: mergeProvider(claude, prev.claude, 'claude-3-5-sonnet-latest'),
     openai: mergeProvider(openai, prev.openai, 'gpt-4o'),
     copilot: mergeProvider(copilot, prev.copilot, 'gpt-4o'),
+    local: {
+      baseUrl: normalizeBaseUrl(local.baseUrl || prev.local?.baseUrl || 'http://127.0.0.1:11434'),
+      model: String(local.model || prev.local?.model || 'llama3.2').trim(),
+    },
   };
   saveDb(db);
   res.json(sanitizeAiConfig(db.aiConfig));
@@ -901,7 +912,36 @@ app.post('/api/ai-config', (req, res) => {
 
 app.post('/api/ai-models', async (req, res) => {
   const db = loadDb();
-  const { provider, apiKey: rawKey } = req.body || {};
+  const { provider, apiKey: rawKey, baseUrl: rawBaseUrl } = req.body || {};
+
+  if (provider === 'local') {
+    const localUrl = normalizeBaseUrl(rawBaseUrl || db.aiConfig?.local?.baseUrl || 'http://127.0.0.1:11434');
+    if (!/^https?:\/\//i.test(localUrl)) {
+      return res.status(400).json({ error: 'Local LLM URL must start with http:// or https://' });
+    }
+    try {
+      // Try Ollama /api/tags first, then OpenAI-compatible /v1/models (LM Studio / LocalAI)
+      let resp = await fetch(`${localUrl}/api/tags`);
+      if (resp.ok) {
+        const data = await resp.json();
+        const models = (data.models || []).map((m) => ({
+          id: m.name || m.model,
+          name: m.name || m.model,
+        }));
+        return res.json({ models });
+      }
+      resp = await fetch(`${localUrl.replace(/\/v1$/, '')}/v1/models`);
+      if (!resp.ok) {
+        return res.status(resp.status).json({ error: `Local LLM server returned ${resp.status}. Is Ollama or LM Studio running?` });
+      }
+      const data = await resp.json();
+      const models = (data.data || []).map((m) => ({ id: m.id, name: m.id }));
+      return res.json({ models });
+    } catch (err) {
+      return res.status(502).json({ error: `Could not reach Local LLM at ${localUrl}: ${err.message}` });
+    }
+  }
+
   const savedKey = decryptSecret(db.aiConfig?.[provider]?.apiKey);
   const apiKey =
     rawKey && !String(rawKey).startsWith('••••') ? String(rawKey).trim() : savedKey;
@@ -1142,9 +1182,9 @@ app.post('/api/jira-stories/:id/generate-cases', async (req, res) => {
 
   const aiCfg = db.aiConfig?.[provider];
   const aiApiKey = decryptSecret(aiCfg?.apiKey);
-  if (!aiApiKey) {
+  if (provider !== 'local' && !aiApiKey) {
     return res.status(400).json({
-      error: `No API key configured for ${provider}. Open AI Integrations to add your key, or use "Built-in Smart Generator".`,
+      error: `No API key configured for ${provider}. Open Integrations & Settings to add your key, or use Local LLM / Built-in Smart Generator.`,
     });
   }
 
@@ -1263,6 +1303,27 @@ Return ONLY a valid JSON array (no markdown, no explanation) where each element 
       if (!resp.ok) {
         const errText = await resp.text();
         return res.status(resp.status).json({ error: `OpenAI error (${resp.status}): ${errText.slice(0, 200)}` });
+      }
+      const data = await resp.json();
+      rawOutput = data?.choices?.[0]?.message?.content || '';
+    } else if (provider === 'local') {
+      const localUrl = normalizeBaseUrl(aiCfg?.baseUrl || 'http://127.0.0.1:11434').replace(/\/v1$/, '');
+      const model = aiCfg?.model || 'llama3.2';
+      const resp = await fetch(`${localUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          temperature: 0.3,
+          messages: [
+            { role: 'system', content: 'You are a senior QA Engineer who outputs strictly JSON arrays.' },
+            { role: 'user', content: prompt },
+          ],
+        }),
+      });
+      if (!resp.ok) {
+        const errText = await resp.text();
+        return res.status(resp.status).json({ error: `Local LLM error (${resp.status}): ${errText.slice(0, 200)}` });
       }
       const data = await resp.json();
       rawOutput = data?.choices?.[0]?.message?.content || '';

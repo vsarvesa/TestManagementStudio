@@ -121,10 +121,11 @@ export interface JiraConfig {
   lastSyncedAt?: string;
 }
 
-export type AiProviderId = 'gemini' | 'claude' | 'openai' | 'copilot' | 'builtin';
+export type AiProviderId = 'gemini' | 'claude' | 'openai' | 'copilot' | 'local' | 'builtin';
 
 export interface AiProviderSetting {
   model: string;
+  baseUrl?: string;
   hasKey?: boolean;
   apiKeyMasked?: string;
 }
@@ -135,6 +136,7 @@ export interface AiIntegrationsConfig {
   claude: AiProviderSetting;
   openai: AiProviderSetting;
   copilot: AiProviderSetting;
+  local?: AiProviderSetting;
 }
 
 export type KnowledgeCategory =

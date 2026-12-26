@@ -78,6 +78,8 @@ export function IntegrationsPage({ project, jiraConfig, aiConfig, onRefresh, onT
     openaiKey: aiConfig?.openai?.apiKeyMasked || '',
     copilotModel: aiConfig?.copilot?.model || 'gpt-4o',
     copilotKey: aiConfig?.copilot?.apiKeyMasked || '',
+    localUrl: aiConfig?.local?.baseUrl || 'http://127.0.0.1:11434',
+    localModel: aiConfig?.local?.model || 'llama3.2',
   });
   const [showAiKeys, setShowAiKeys] = useState<Record<string, boolean>>({});
   const [fetchedModels, setFetchedModels] = useState<Record<string, Array<{ id: string; name: string }>>>({});
@@ -95,6 +97,8 @@ export function IntegrationsPage({ project, jiraConfig, aiConfig, onRefresh, onT
       openaiKey: aiConfig?.openai?.apiKeyMasked || '',
       copilotModel: aiConfig?.copilot?.model || 'gpt-4o',
       copilotKey: aiConfig?.copilot?.apiKeyMasked || '',
+      localUrl: aiConfig?.local?.baseUrl || 'http://127.0.0.1:11434',
+      localModel: aiConfig?.local?.model || 'llama3.2',
     });
 
     // Auto-fetch live valid models for any provider that already has a saved API key
@@ -341,6 +345,7 @@ export function IntegrationsPage({ project, jiraConfig, aiConfig, onRefresh, onT
             claude: { model: aiForm.claudeModel, apiKey: aiForm.claudeKey },
             openai: { model: aiForm.openaiModel, apiKey: aiForm.openaiKey },
             copilot: { model: aiForm.copilotModel, apiKey: aiForm.copilotKey },
+            local: { baseUrl: aiForm.localUrl, model: aiForm.localModel },
           });
           await onRefresh();
           onToast('Saved AI integration settings');
@@ -369,6 +374,7 @@ export function IntegrationsPage({ project, jiraConfig, aiConfig, onRefresh, onT
               <option value="claude">Anthropic Claude</option>
               <option value="openai">OpenAI</option>
               <option value="copilot">GitHub Copilot (GitHub Models)</option>
+              <option value="local">Local LLM (Ollama / LM Studio)</option>
               <option value="builtin">Built-in Smart Generator</option>
             </select>
           </div>
@@ -469,6 +475,85 @@ export function IntegrationsPage({ project, jiraConfig, aiConfig, onRefresh, onT
               </div>
             );
           })}
+        </div>
+
+        {/* Local LLM Card (Ollama / LM Studio) */}
+        <div className="p-4 rounded-xl bg-slate-950/60 border border-emerald-500/25 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-semibold text-emerald-300">
+                Local LLM (Ollama / LM Studio — Offline &amp; Private, No API Key Needed)
+              </span>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Run open-weight models locally via Ollama (`http://127.0.0.1:11434`) or LM Studio (`http://127.0.0.1:1234`).
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={fetchingProvider === 'local'}
+              onClick={async () => {
+                setFetchingProvider('local');
+                setFetchModelError(null);
+                try {
+                  const res = await api.fetchAiModels({ provider: 'local', baseUrl: aiForm.localUrl });
+                  if (res.models.length > 0) {
+                    setFetchedModels((prev) => ({ ...prev, local: res.models }));
+                    if (!res.models.some((m) => m.id === aiForm.localModel)) {
+                      setAiForm((f) => ({ ...f, localModel: res.models[0].id }));
+                    }
+                    onToast(`Found ${res.models.length} local models`);
+                  } else {
+                    setFetchModelError('No local models found. Run `ollama pull llama3.2` first.');
+                  }
+                } catch (err) {
+                  setFetchModelError(err instanceof Error ? err.message : 'Failed to reach Local LLM');
+                } finally {
+                  setFetchingProvider(null);
+                }
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-[11px] text-slate-200 font-medium"
+            >
+              <RefreshCw className={`w-3 h-3 ${fetchingProvider === 'local' ? 'animate-spin' : ''}`} />
+              {fetchingProvider === 'local' ? 'Checking...' : 'Fetch Local Models'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">Local Server URL</label>
+              <input
+                type="url"
+                value={aiForm.localUrl}
+                onChange={(e) => setAiForm({ ...aiForm, localUrl: e.target.value })}
+                placeholder="http://127.0.0.1:11434"
+                className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono text-slate-100 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">Local Model</label>
+              {fetchedModels.local && fetchedModels.local.length > 0 ? (
+                <select
+                  value={aiForm.localModel}
+                  onChange={(e) => setAiForm({ ...aiForm, localModel: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono text-slate-100 focus:outline-none focus:border-emerald-500"
+                >
+                  {fetchedModels.local.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={aiForm.localModel}
+                  onChange={(e) => setAiForm({ ...aiForm, localModel: e.target.value })}
+                  placeholder="llama3.2 / qwen2.5-coder / mistral"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+              )}
+            </div>
+          </div>
         </div>
 
         {fetchModelError && (

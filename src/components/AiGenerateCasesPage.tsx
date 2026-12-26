@@ -58,7 +58,9 @@ export function AiGenerateCasesPage({
           ? aiConfig?.openai?.hasKey
           : preferred === 'copilot'
             ? aiConfig?.copilot?.hasKey
-            : false;
+            : preferred === 'local'
+              ? true
+              : false;
 
   const [step, setStep] = useState<'context' | 'review'>('context');
   const [genProvider, setGenProvider] = useState<AiProviderId>(hasPreferredKey ? preferred : 'builtin');
@@ -71,7 +73,21 @@ export function AiGenerateCasesPage({
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
   const [generatedCases, setGeneratedCases] = useState<Array<Partial<TestCase> & { title: string }>>([]);
+  const [usedModelInfo, setUsedModelInfo] = useState<{ provider: string; model: string } | null>(null);
   const [selectedGenIndices, setSelectedGenIndices] = useState<Set<number>>(new Set());
+
+  const activeModelName =
+    genProvider === 'gemini'
+      ? aiConfig?.gemini?.model || 'gemini-2.5-flash'
+      : genProvider === 'claude'
+        ? aiConfig?.claude?.model || 'claude-3-5-sonnet-latest'
+        : genProvider === 'openai'
+          ? aiConfig?.openai?.model || 'gpt-4o'
+          : genProvider === 'copilot'
+            ? aiConfig?.copilot?.model || 'gpt-4o'
+            : genProvider === 'local'
+              ? aiConfig?.local?.model || 'llama3.2'
+              : 'built-in-template';
   const [activeGenIndex, setActiveGenIndex] = useState<number>(0);
 
   // Quick Knowledge Base update/add
@@ -94,6 +110,7 @@ export function AiGenerateCasesPage({
         extraInstructions,
       });
       setGeneratedCases(res.generatedCases);
+      setUsedModelInfo({ provider: res.provider, model: res.model });
       setSelectedGenIndices(new Set(res.generatedCases.map((_, idx) => idx)));
       setActiveGenIndex(0);
       setStep('review');
@@ -152,6 +169,12 @@ export function AiGenerateCasesPage({
             <span className="text-slate-200 font-medium">
               {step === 'context' ? 'Step 1 of 2: Select Context' : 'Step 2 of 2: Review & Import'}
             </span>
+            {step === 'review' && usedModelInfo && (
+              <span className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/30 font-mono text-[11px] text-indigo-300">
+                <Bot className="w-3 h-3" />
+                {usedModelInfo.provider} / {usedModelInfo.model}
+              </span>
+            )}
           </div>
         </div>
 
@@ -247,7 +270,12 @@ export function AiGenerateCasesPage({
             {/* Provider & Instructions */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">AI Provider</label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-medium text-slate-300">AI Provider</label>
+                  <span className="text-[11px] font-mono text-indigo-300 bg-indigo-500/10 border border-indigo-500/25 px-2 py-0.5 rounded-md">
+                    Model: {activeModelName}
+                  </span>
+                </div>
                 <select
                   value={genProvider}
                   onChange={(e) => setGenProvider(e.target.value as AiProviderId)}
@@ -265,20 +293,79 @@ export function AiGenerateCasesPage({
                   <option value="copilot">
                     GitHub Copilot {aiConfig?.copilot?.hasKey ? `(${aiConfig.copilot.model})` : '(Key not set)'}
                   </option>
-                  <option value="builtin">Built-in Smart Generator (Offline / Instant)</option>
+                  <option value="local">
+                    Local LLM — Ollama / LM Studio ({aiConfig?.local?.model || 'llama3.2'})
+                  </option>
+                  <option value="builtin">Built-in Smart Generator (Template / No LLM)</option>
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  Additional Instructions (optional)
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-medium text-slate-300">Additional Instructions (optional)</label>
+                  {extraInstructions && (
+                    <button
+                      type="button"
+                      onClick={() => setExtraInstructions('')}
+                      className="text-[11px] text-slate-400 hover:text-slate-200"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
                 <input
                   type="text"
                   value={extraInstructions}
                   onChange={(e) => setExtraInstructions(e.target.value)}
-                  placeholder="e.g., Focus on security, boundary values, and negative edge cases"
+                  placeholder="Click a prompt hint below or write custom instructions..."
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
                 />
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {[
+                    {
+                      label: 'Edge & Negative Cases',
+                      prompt:
+                        'Focus on boundary values, invalid inputs, empty states, and graceful error handling with clear validation messages.',
+                    },
+                    {
+                      label: 'Security & Permissions',
+                      prompt:
+                        'Include role-based access control, unauthorized access attempts, session expiry, and input sanitization test cases.',
+                    },
+                    {
+                      label: 'E2E & Regression',
+                      prompt:
+                        'Generate end-to-end happy paths plus regression checks ensuring adjacent features in the Knowledge Base are unaffected.',
+                    },
+                    {
+                      label: 'API & Data Integrity',
+                      prompt:
+                        'Verify API response handling, duplicate submission prevention, state persistence across reloads, and concurrency edge cases.',
+                    },
+                    {
+                      label: 'UI / UX & Mobile',
+                      prompt:
+                        'Cover loading/disabled button states, form state preservation on errors, mobile responsiveness, and keyboard accessibility.',
+                    },
+                  ].map((hint) => (
+                    <button
+                      key={hint.label}
+                      type="button"
+                      title={hint.prompt}
+                      onClick={() =>
+                        setExtraInstructions((prev) =>
+                          prev.trim()
+                            ? prev.includes(hint.prompt)
+                              ? prev
+                              : `${prev.trim()} ${hint.prompt}`
+                            : hint.prompt
+                        )
+                      }
+                      className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-indigo-500/15 border border-slate-800 hover:border-indigo-500/35 text-[11px] text-slate-300 hover:text-indigo-200 transition-colors"
+                    >
+                      + {hint.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
