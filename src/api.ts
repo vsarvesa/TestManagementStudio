@@ -156,9 +156,16 @@ export const api = {
     claude: { model: string; apiKey?: string };
     openai: { model: string; apiKey?: string };
     copilot: { model: string; apiKey?: string };
+    mscopilot?: { model: string; baseUrl?: string; apiKey?: string };
+    amazonq?: { model: string; region?: string; baseUrl?: string; apiKey?: string };
     local?: { baseUrl: string; model: string };
   }) => request<AiIntegrationsConfig>('/api/ai-config', { method: 'POST', body: JSON.stringify(data) }),
-  fetchAiModels: (data: { provider: 'gemini' | 'claude' | 'openai' | 'copilot' | 'local'; apiKey?: string; baseUrl?: string }) =>
+  fetchAiModels: (data: {
+    provider: 'gemini' | 'claude' | 'openai' | 'copilot' | 'mscopilot' | 'amazonq' | 'local';
+    apiKey?: string;
+    baseUrl?: string;
+    region?: string;
+  }) =>
     request<{ models: Array<{ id: string; name: string }> }>('/api/ai-models', {
       method: 'POST',
       body: JSON.stringify(data),

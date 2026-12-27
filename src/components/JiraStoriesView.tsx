@@ -1027,6 +1027,8 @@ export function JiraStoriesView({
                 <option value="claude">Claude ({aiConfig?.claude?.model || 'claude-3-5-sonnet-latest'})</option>
                 <option value="openai">OpenAI ({aiConfig?.openai?.model || 'gpt-4o'})</option>
                 <option value="copilot">GitHub Copilot ({aiConfig?.copilot?.model || 'gpt-4o'})</option>
+                <option value="mscopilot">Microsoft Copilot ({aiConfig?.mscopilot?.model || 'gpt-4o'})</option>
+                <option value="amazonq">Amazon Q ({aiConfig?.amazonq?.model || 'amazon.nova-pro-v1:0'})</option>
                 <option value="local">Local LLM ({aiConfig?.local?.model || 'llama3.2'})</option>
                 <option value="builtin">Built-in Formatter</option>
               </select>

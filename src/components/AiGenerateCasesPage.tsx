@@ -26,6 +26,7 @@ import type {
 } from '../types';
 import { JiraStatusBadge, PriorityBadge } from './Badges';
 import { api } from '../api';
+import { playAiCompleteChime } from '../utils/notificationSound';
 
 interface Props {
   project: Project;
@@ -71,9 +72,13 @@ export function AiGenerateCasesPage({
           ? aiConfig?.openai?.hasKey
           : preferred === 'copilot'
             ? aiConfig?.copilot?.hasKey
-            : preferred === 'local'
-              ? true
-              : false;
+            : preferred === 'mscopilot'
+              ? Boolean(aiConfig?.mscopilot?.hasKey && aiConfig?.mscopilot?.baseUrl)
+              : preferred === 'amazonq'
+                ? aiConfig?.amazonq?.hasKey
+                : preferred === 'local'
+                  ? true
+                  : false;
 
   const [step, setStep] = useState<'context' | 'review'>('context');
   const [genProvider, setGenProvider] = useState<AiProviderId>(hasPreferredKey ? preferred : 'builtin');
@@ -136,9 +141,13 @@ export function AiGenerateCasesPage({
           ? aiConfig?.openai?.model || 'gpt-4o'
           : genProvider === 'copilot'
             ? aiConfig?.copilot?.model || 'gpt-4o'
-            : genProvider === 'local'
-              ? aiConfig?.local?.model || 'llama3.2'
-              : 'built-in-template';
+            : genProvider === 'mscopilot'
+              ? aiConfig?.mscopilot?.model || 'gpt-4o'
+              : genProvider === 'amazonq'
+                ? aiConfig?.amazonq?.model || 'amazon.nova-pro-v1:0'
+                : genProvider === 'local'
+                  ? aiConfig?.local?.model || 'llama3.2'
+                  : 'built-in-template';
   const [activeGenIndex, setActiveGenIndex] = useState<number>(0);
 
   // Quick Knowledge Base update/add
@@ -185,6 +194,7 @@ export function AiGenerateCasesPage({
       setSelectedGenIndices(new Set(res.generatedCases.map((_, idx) => idx)));
       setActiveGenIndex(0);
       setStep('review');
+      playAiCompleteChime();
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
         setGenError('Generation cancelled.');
@@ -212,6 +222,7 @@ export function AiGenerateCasesPage({
       next[activeGenIndex] = { ...activeCase, ...res.refinedCase };
       setGeneratedCases(next);
       setRefineInstruction('');
+      playAiCompleteChime();
       onToast(`Refined "${res.refinedCase.title}"`);
     } catch (err) {
       setGenError(err instanceof Error ? err.message : 'Refinement failed');
@@ -485,6 +496,12 @@ export function AiGenerateCasesPage({
                     </option>
                     <option value="copilot">
                       GitHub Copilot {aiConfig?.copilot?.hasKey ? `(${aiConfig.copilot.model})` : '(Key not set)'}
+                    </option>
+                    <option value="mscopilot">
+                      Microsoft Copilot {aiConfig?.mscopilot?.hasKey ? `(${aiConfig.mscopilot.model})` : '(Not configured)'}
+                    </option>
+                    <option value="amazonq">
+                      Amazon Q {aiConfig?.amazonq?.hasKey ? `(${aiConfig.amazonq.model})` : '(Not configured)'}
                     </option>
                     <option value="local">
                       Local LLM — Ollama / LM Studio ({aiConfig?.local?.model || 'llama3.2'})

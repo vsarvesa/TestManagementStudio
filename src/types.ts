@@ -134,11 +134,20 @@ export interface JiraConfig {
   lastSyncedAt?: string;
 }
 
-export type AiProviderId = 'gemini' | 'claude' | 'openai' | 'copilot' | 'local' | 'builtin';
+export type AiProviderId =
+  | 'gemini'
+  | 'claude'
+  | 'openai'
+  | 'copilot'
+  | 'mscopilot'
+  | 'amazonq'
+  | 'local'
+  | 'builtin';
 
 export interface AiProviderSetting {
   model: string;
   baseUrl?: string;
+  region?: string;
   hasKey?: boolean;
   apiKeyMasked?: string;
 }
@@ -149,6 +158,8 @@ export interface AiIntegrationsConfig {
   claude: AiProviderSetting;
   openai: AiProviderSetting;
   copilot: AiProviderSetting;
+  mscopilot?: AiProviderSetting;
+  amazonq?: AiProviderSetting;
   local?: AiProviderSetting;
 }
 

@@ -9,6 +9,8 @@ export function sanitizeAiConfig(ai) {
     claude: { model: 'claude-3-5-sonnet-latest', apiKey: '' },
     openai: { model: 'gpt-4o', apiKey: '' },
     copilot: { model: 'gpt-4o', apiKey: '' },
+    mscopilot: { model: 'gpt-4o', baseUrl: '', apiKey: '' },
+    amazonq: { model: 'amazon.nova-pro-v1:0', region: 'us-east-1', baseUrl: '', apiKey: '' },
     local: { baseUrl: 'http://127.0.0.1:11434', model: 'llama3.2' },
   };
   const cfg = ai || {};
@@ -17,6 +19,8 @@ export function sanitizeAiConfig(ai) {
     const key = decryptSecret(item.apiKey);
     return {
       model: item.model || def.model,
+      ...(def.baseUrl !== undefined ? { baseUrl: normalizeBaseUrl(item.baseUrl || def.baseUrl) } : {}),
+      ...(def.region !== undefined ? { region: item.region || def.region } : {}),
       hasKey: Boolean(key),
       apiKeyMasked: key ? `••••${key.slice(-4)}` : '',
     };
@@ -28,6 +32,8 @@ export function sanitizeAiConfig(ai) {
     claude: mask('claude', defaults.claude),
     openai: mask('openai', defaults.openai),
     copilot: mask('copilot', defaults.copilot),
+    mscopilot: mask('mscopilot', defaults.mscopilot),
+    amazonq: mask('amazonq', defaults.amazonq),
     local: {
       baseUrl: normalizeBaseUrl(localItem.baseUrl || defaults.local.baseUrl),
       model: localItem.model || defaults.local.model,
@@ -249,6 +255,7 @@ async function callAiText(provider, aiCfg, aiApiKey, systemPrompt, userPrompt) {
       body: JSON.stringify({
         model,
         temperature: 0.3,
+        ...(provider === 'local' ? { max_tokens: 2048 } : {}),
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
@@ -258,12 +265,110 @@ async function callAiText(provider, aiCfg, aiApiKey, systemPrompt, userPrompt) {
     if (!resp.ok) {
       const errText = await resp.text();
       const label = provider === 'openai' ? 'OpenAI' : provider === 'copilot' ? 'GitHub Copilot' : 'Local LLM';
-      const e = new Error(`${label} error (${resp.status}): ${errText.slice(0, 200)}`);
+      const hint =
+        provider === 'local' && (resp.status === 500 || /compute error|context/i.test(errText))
+          ? ' — Hint: Local model server ran out of context window (n_ctx) or GPU VRAM, or hit a backend compute error. Try deselecting some Knowledge Base docs, increasing context length, or using a smaller model.'
+          : '';
+      const e = new Error(`${label} error (${resp.status}): ${errText.slice(0, 200)}${hint}`);
       e.status = resp.status;
       throw e;
     }
     const data = await resp.json();
     return { model, text: data?.choices?.[0]?.message?.content || '' };
+  }
+
+  if (provider === 'mscopilot') {
+    const baseUrl = normalizeBaseUrl(aiCfg?.baseUrl);
+    if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) {
+      const e = new Error('Microsoft Copilot (Azure OpenAI) endpoint URL is required (https://...).');
+      e.status = 400;
+      throw e;
+    }
+    const model = aiCfg?.model || 'gpt-4o';
+    const endpoint = `${baseUrl}/openai/deployments/${encodeURIComponent(model)}/chat/completions?api-version=2024-10-21`;
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'api-key': aiApiKey,
+      },
+      body: JSON.stringify({
+        temperature: 0.3,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+    });
+    if (!resp.ok) {
+      const errText = await resp.text();
+      const e = new Error(`Microsoft Copilot error (${resp.status}): ${errText.slice(0, 200)}`);
+      e.status = resp.status;
+      throw e;
+    }
+    const data = await resp.json();
+    return { model, text: data?.choices?.[0]?.message?.content || '' };
+  }
+
+  if (provider === 'amazonq') {
+    const model = aiCfg?.model || 'amazon.nova-pro-v1:0';
+    const region = String(aiCfg?.region || 'us-east-1').trim() || 'us-east-1';
+    const customBase = normalizeBaseUrl(aiCfg?.baseUrl);
+
+    if (customBase && !/amazonaws\.com/i.test(customBase)) {
+      if (!/^https?:\/\//i.test(customBase)) {
+        const e = new Error('Amazon Q custom gateway URL must start with http:// or https://');
+        e.status = 400;
+        throw e;
+      }
+      const resp = await fetch(`${customBase.replace(/\/v1$/, '')}/v1/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${aiApiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.3,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+      });
+      if (!resp.ok) {
+        const errText = await resp.text();
+        const e = new Error(`Amazon Q Gateway error (${resp.status}): ${errText.slice(0, 200)}`);
+        e.status = resp.status;
+        throw e;
+      }
+      const data = await resp.json();
+      return { model, text: data?.choices?.[0]?.message?.content || '' };
+    }
+
+    const endpoint = `https://bedrock-runtime.${encodeURIComponent(region)}.amazonaws.com/model/${encodeURIComponent(model)}/converse`;
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${aiApiKey}`,
+      },
+      body: JSON.stringify({
+        system: [{ text: systemPrompt }],
+        messages: [{ role: 'user', content: [{ text: userPrompt }] }],
+        inferenceConfig: { temperature: 0.3, maxTokens: 4096 },
+      }),
+    });
+    if (!resp.ok) {
+      const errText = await resp.text();
+      const e = new Error(`Amazon Q / Bedrock error (${resp.status}): ${errText.slice(0, 200)}`);
+      e.status = resp.status;
+      throw e;
+    }
+    const data = await resp.json();
+    const text =
+      data?.output?.message?.content?.map((c) => c.text || '').join('') || '';
+    return { model, text };
   }
 
   const e = new Error(`Unknown AI provider: ${provider}`);
@@ -277,9 +382,18 @@ export function createAiRouter() {
   router.post('/ai-config', (req, res) => {
     const db = loadDb();
     const prev = db.aiConfig || {};
-    const { defaultProvider = 'gemini', gemini = {}, claude = {}, openai = {}, copilot = {}, local = {} } = req.body;
+    const {
+      defaultProvider = 'gemini',
+      gemini = {},
+      claude = {},
+      openai = {},
+      copilot = {},
+      mscopilot = {},
+      amazonq = {},
+      local = {},
+    } = req.body;
 
-    const mergeProvider = (incoming, existing, defaultModel) => {
+    const mergeProvider = (incoming, existing, defaultModel, extra = {}) => {
       const rawKey = incoming.apiKey;
       const nextKey =
         rawKey !== undefined && !String(rawKey).startsWith('••••')
@@ -287,6 +401,7 @@ export function createAiRouter() {
           : encryptSecret(existing?.apiKey);
       return {
         model: String(incoming.model || existing?.model || defaultModel).trim(),
+        ...extra,
         apiKey: nextKey,
       };
     };
@@ -297,6 +412,13 @@ export function createAiRouter() {
       claude: mergeProvider(claude, prev.claude, 'claude-3-5-sonnet-latest'),
       openai: mergeProvider(openai, prev.openai, 'gpt-4o'),
       copilot: mergeProvider(copilot, prev.copilot, 'gpt-4o'),
+      mscopilot: mergeProvider(mscopilot, prev.mscopilot, 'gpt-4o', {
+        baseUrl: normalizeBaseUrl(mscopilot.baseUrl ?? prev.mscopilot?.baseUrl ?? ''),
+      }),
+      amazonq: mergeProvider(amazonq, prev.amazonq, 'amazon.nova-pro-v1:0', {
+        region: String(amazonq.region ?? prev.amazonq?.region ?? 'us-east-1').trim() || 'us-east-1',
+        baseUrl: normalizeBaseUrl(amazonq.baseUrl ?? prev.amazonq?.baseUrl ?? ''),
+      }),
       local: {
         baseUrl: normalizeBaseUrl(local.baseUrl || prev.local?.baseUrl || 'http://127.0.0.1:11434'),
         model: String(local.model || prev.local?.model || 'llama3.2').trim(),
@@ -431,6 +553,49 @@ export function createAiRouter() {
         return res.json({ models });
       }
 
+      if (provider === 'mscopilot') {
+        const baseUrl = normalizeBaseUrl(rawBaseUrl || db.aiConfig?.mscopilot?.baseUrl);
+        if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) {
+          return res.status(400).json({ error: 'Enter your Microsoft Copilot / Azure OpenAI endpoint URL first.' });
+        }
+        const resp = await fetch(`${baseUrl}/openai/models?api-version=2024-10-21`, {
+          headers: { 'api-key': apiKey, Accept: 'application/json' },
+        });
+        if (!resp.ok) {
+          const text = await resp.text();
+          return res.status(resp.status).json({ error: `Microsoft Copilot error (${resp.status}): ${text.slice(0, 180)}` });
+        }
+        const data = await resp.json();
+        const list = Array.isArray(data.data) ? data.data : [];
+        const models = list
+          .filter((m) => !/(embedding|whisper|dall-e|tts|audio)/i.test(String(m.id || '')))
+          .map((m) => ({ id: m.id, name: m.id }));
+        return res.json({ models });
+      }
+
+      if (provider === 'amazonq') {
+        const region = String(req.body?.region || db.aiConfig?.amazonq?.region || 'us-east-1').trim() || 'us-east-1';
+        const resp = await fetch(
+          `https://bedrock.${encodeURIComponent(region)}.amazonaws.com/foundation-models?byOutputModality=TEXT`,
+          {
+            headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+          }
+        );
+        if (!resp.ok) {
+          const text = await resp.text();
+          return res.status(resp.status).json({ error: `Amazon Q / Bedrock error (${resp.status}): ${text.slice(0, 180)}` });
+        }
+        const data = await resp.json();
+        const list = Array.isArray(data.modelSummaries) ? data.modelSummaries : [];
+        const models = list
+          .filter((m) => m.modelLifecycle?.status !== 'LEGACY')
+          .map((m) => ({
+            id: m.modelId,
+            name: m.modelName ? `${m.modelName} (${m.providerName || 'AWS'})` : m.modelId,
+          }));
+        return res.json({ models });
+      }
+
       return res.status(400).json({ error: `Unsupported provider: ${provider}` });
     } catch (err) {
       res.status(502).json({ error: `Failed to fetch models: ${err.message}` });
@@ -451,9 +616,10 @@ export function createAiRouter() {
 
     const testFormat = format === 'gherkin' ? 'gherkin' : 'steps';
     const hasExplicitCases = Array.isArray(contextTestCaseIds);
-    const contextCases = hasExplicitCases
+    const rawContextCases = hasExplicitCases
       ? db.testCases.filter((tc) => contextTestCaseIds.includes(tc.id))
       : db.testCases.filter((tc) => contextSuiteIds.includes(tc.suiteId)).slice(0, 25);
+    const contextCases = provider === 'local' ? rawContextCases.slice(0, 10) : rawContextCases;
 
     const activeSuiteIdSet = hasExplicitCases
       ? new Set(contextCases.map((c) => c.suiteId))
@@ -490,10 +656,14 @@ export function createAiRouter() {
       throw err;
     }
 
-    const knowledgeBlock =
+    const rawKnowledgeBlock =
       knowledgeDocs.length > 0
         ? knowledgeDocs.map((d) => `### [${d.category}] ${d.title}\n${d.content}`).join('\n\n')
         : 'None provided.';
+    const knowledgeBlock =
+      provider === 'local' && rawKnowledgeBlock.length > 4500
+        ? `${rawKnowledgeBlock.slice(0, 4500)}\n...[truncated for local model context]`
+        : rawKnowledgeBlock;
 
     const contextBlock =
       contextSuites.length > 0
