@@ -459,8 +459,9 @@ export function createJiraRouter() {
 
   // Export selected test cases (or a suite) to an .xlsx workbook and attach directly to a Jira issue
   router.post('/jira-stories/attach-excel', async (req, res) => {
-    const db = loadDb();
-    const { projectId, issueKey = '', testCaseIds, suiteId, addComment = true } = req.body || {};
+    try {
+      const db = loadDb();
+      const { projectId, issueKey = '', testCaseIds, suiteId, addComment = true } = req.body || {};
 
     const cleanKey = String(issueKey || '').trim().toUpperCase();
     if (!projectId || !/^[A-Z][A-Z0-9_]{0,19}-\d{1,8}$/.test(cleanKey)) {
@@ -534,16 +535,15 @@ export function createJiraRouter() {
       { wch: 55 },
       { wch: 55 },
     ];
-    XLSX.utils.book_append_sheet(wb, ws, 'TestCases');
-    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
-    const fileName = `${cleanKey}_TestCases_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      XLSX.utils.book_append_sheet(wb, ws, 'TestCases');
+      const arrayBuffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+      const fileName = `${cleanKey}_TestCases_${new Date().toISOString().slice(0, 10)}.xlsx`;
 
-    try {
       const auth = Buffer.from(`${cfg.email}:${decryptedToken}`).toString('base64');
       const form = new FormData();
       form.append(
         'file',
-        new Blob([buffer], {
+        new Blob([arrayBuffer], {
           type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         }),
         fileName
@@ -571,8 +571,9 @@ export function createJiraRouter() {
 
       if (!resp.ok) {
         const text = await resp.text();
+        console.error(`[attach-excel] Jira returned ${resp.status}: ${text.slice(0, 300)}`);
         return res.status(resp.status).json({
-          error: `Jira attachment failed (${resp.status}): ${text.slice(0, 200)}`,
+          error: `Jira attachment failed (${resp.status}): ${text.slice(0, 220) || resp.statusText}`,
         });
       }
 
@@ -609,6 +610,7 @@ export function createJiraRouter() {
         jiraUrl: `${cfg.baseUrl}/browse/${cleanKey}`,
       });
     } catch (err) {
+      console.error('[attach-excel] Error:', err);
       res.status(502).json({ error: `Failed to attach Excel to Jira: ${err.message}` });
     }
   });
