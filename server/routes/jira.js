@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import * as XLSX from 'xlsx';
 import { encryptSecret, decryptSecret } from '../utils/crypto.js';
 import { loadDb, saveDb, uid, nowIso, normalizeBaseUrl, extractAdfText } from '../utils/storage.js';
 
@@ -453,6 +454,162 @@ export function createJiraRouter() {
       res.json({ ok: true, fetchedCount: stories.length, stories });
     } catch (err) {
       res.status(err.status || 502).json({ error: `Jira targeted fetch error: ${err.message}` });
+    }
+  });
+
+  // Export selected test cases (or a suite) to an .xlsx workbook and attach directly to a Jira issue
+  router.post('/jira-stories/attach-excel', async (req, res) => {
+    const db = loadDb();
+    const { projectId, issueKey = '', testCaseIds, suiteId, addComment = true } = req.body || {};
+
+    const cleanKey = String(issueKey || '').trim().toUpperCase();
+    if (!projectId || !/^[A-Z][A-Z0-9_]{0,19}-\d{1,8}$/.test(cleanKey)) {
+      return res.status(400).json({
+        error: 'A valid projectId and Jira Issue Key (e.g., ECOM-204) are required.',
+      });
+    }
+
+    const cfg = db.jiraConfigs?.[projectId];
+    const decryptedToken = decryptSecret(cfg?.apiToken);
+    if (!cfg?.baseUrl || !cfg?.email || !decryptedToken) {
+      return res.status(400).json({
+        error: 'Jira is not configured for this project. Open Integrations & Settings to configure it.',
+      });
+    }
+
+    let cases = [];
+    if (Array.isArray(testCaseIds) && testCaseIds.length > 0) {
+      const idSet = new Set(testCaseIds);
+      cases = db.testCases.filter((tc) => tc.projectId === projectId && idSet.has(tc.id));
+    } else if (suiteId) {
+      cases = db.testCases.filter((tc) => tc.projectId === projectId && tc.suiteId === suiteId);
+    }
+
+    if (cases.length === 0) {
+      return res.status(400).json({ error: 'No test cases selected to attach.' });
+    }
+
+    const sanitizeCell = (v) => {
+      const s = String(v ?? '');
+      return /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+    };
+    const suiteNameById = new Map(db.suites.map((s) => [s.id, s.name]));
+
+    const rows = cases.map((tc) => ({
+      CaseKey: tc.caseKey,
+      Suite: sanitizeCell(suiteNameById.get(tc.suiteId) || ''),
+      Title: sanitizeCell(tc.title),
+      Description: sanitizeCell(tc.description),
+      Preconditions: sanitizeCell(tc.preconditions),
+      Priority: tc.priority,
+      Type: tc.type,
+      Status: tc.status,
+      Tags: sanitizeCell((tc.tags || []).join(', ')),
+      JiraStoryKey: sanitizeCell(tc.jiraStoryKey || cleanKey),
+      TestFormat: tc.testFormat === 'gherkin' ? 'gherkin' : 'steps',
+      Steps: sanitizeCell(
+        tc.testFormat === 'gherkin'
+          ? ''
+          : (tc.steps || [])
+              .map((st, idx) => `${idx + 1}. ${st.action}${st.expected ? ` => ${st.expected}` : ''}`)
+              .join('\n')
+      ),
+      Gherkin: sanitizeCell(tc.testFormat === 'gherkin' ? tc.gherkin || '' : ''),
+    }));
+
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [
+      { wch: 10 },
+      { wch: 24 },
+      { wch: 36 },
+      { wch: 38 },
+      { wch: 30 },
+      { wch: 10 },
+      { wch: 12 },
+      { wch: 10 },
+      { wch: 20 },
+      { wch: 14 },
+      { wch: 12 },
+      { wch: 55 },
+      { wch: 55 },
+    ];
+    XLSX.utils.book_append_sheet(wb, ws, 'TestCases');
+    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+    const fileName = `${cleanKey}_TestCases_${new Date().toISOString().slice(0, 10)}.xlsx`;
+
+    try {
+      const auth = Buffer.from(`${cfg.email}:${decryptedToken}`).toString('base64');
+      const form = new FormData();
+      form.append(
+        'file',
+        new Blob([buffer], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        }),
+        fileName
+      );
+
+      let resp = await fetch(`${cfg.baseUrl}/rest/api/3/issue/${encodeURIComponent(cleanKey)}/attachments`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${auth}`,
+          'X-Atlassian-Token': 'no-check',
+        },
+        body: form,
+      });
+
+      if (resp.status === 404) {
+        resp = await fetch(`${cfg.baseUrl}/rest/api/2/issue/${encodeURIComponent(cleanKey)}/attachments`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Basic ${auth}`,
+            'X-Atlassian-Token': 'no-check',
+          },
+          body: form,
+        });
+      }
+
+      if (!resp.ok) {
+        const text = await resp.text();
+        return res.status(resp.status).json({
+          error: `Jira attachment failed (${resp.status}): ${text.slice(0, 200)}`,
+        });
+      }
+
+      if (addComment) {
+        const commentText = `Attached ${cases.length} test case${cases.length === 1 ? '' : 's'} in ${fileName} from TestCraft Studio.`;
+        await fetch(`${cfg.baseUrl}/rest/api/3/issue/${encodeURIComponent(cleanKey)}/comment`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Basic ${auth}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            body: {
+              type: 'doc',
+              version: 1,
+              content: [
+                {
+                  type: 'paragraph',
+                  content: [{ type: 'text', text: commentText }],
+                },
+              ],
+            },
+          }),
+        }).catch(() => {
+          // Non-fatal if comment permission differs from attachment permission
+        });
+      }
+
+      res.json({
+        ok: true,
+        issueKey: cleanKey,
+        fileName,
+        count: cases.length,
+        jiraUrl: `${cfg.baseUrl}/browse/${cleanKey}`,
+      });
+    } catch (err) {
+      res.status(502).json({ error: `Failed to attach Excel to Jira: ${err.message}` });
     }
   });
 

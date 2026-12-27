@@ -150,6 +150,20 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+  pushTestCasesToJiraExcel: (data: {
+    projectId: string;
+    issueKey: string;
+    testCaseIds?: string[];
+    suiteId?: string;
+    addComment?: boolean;
+  }) =>
+    request<{ ok: boolean; issueKey: string; fileName: string; count: number; jiraUrl: string }>(
+      '/api/jira-stories/attach-excel',
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    ),
   saveAiConfig: (data: {
     defaultProvider: AiProviderId;
     gemini: { model: string; apiKey?: string };

@@ -12,6 +12,7 @@ import {
   ExternalLink,
   Search,
   Settings,
+  FileSpreadsheet,
 } from 'lucide-react';
 import type { JiraConfig, JiraStory, Project, TestCase, TestSuite } from '../types';
 import { JiraStatusBadge } from './Badges';
@@ -65,6 +66,7 @@ export function JiraWorkbenchView({
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'pending' | 'inProgress' | 'completed'>('pending');
   const [pickStoryId, setPickStoryId] = useState('');
+  const [pushingStoryId, setPushingStoryId] = useState<string | null>(null);
 
   const storyById = useMemo(() => new Map(jiraStories.map((s) => [s.id, s])), [jiraStories]);
 
@@ -494,6 +496,43 @@ export function JiraWorkbenchView({
                     >
                       Open Suite
                       <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  {caseCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={pushingStoryId === story.id}
+                      onClick={async () => {
+                        if (!jiraConfig?.hasToken) {
+                          onOpenSettings();
+                          return;
+                        }
+                        setPushingStoryId(story.id);
+                        try {
+                          const res = await api.pushTestCasesToJiraExcel({
+                            projectId: project.id,
+                            issueKey: story.storyKey,
+                            ...(linkedSuite
+                              ? { suiteId: linkedSuite.id }
+                              : {
+                                  testCaseIds: testCases
+                                    .filter((tc) => tc.jiraStoryKey === story.storyKey)
+                                    .map((tc) => tc.id),
+                                }),
+                            addComment: true,
+                          });
+                          onToast(`Attached ${res.fileName} (${res.count} cases) to ${res.issueKey}`);
+                        } catch (err) {
+                          onToast(err instanceof Error ? err.message : 'Failed to push Excel to Jira');
+                        } finally {
+                          setPushingStoryId(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-500/15 text-blue-300 border border-blue-500/30 hover:bg-blue-500/25 disabled:opacity-50 text-xs font-medium"
+                      title={`Attach Excel workbook to ${story.storyKey}`}
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      {pushingStoryId === story.id ? 'Pushing...' : 'Push Excel'}
                     </button>
                   )}
                   <button

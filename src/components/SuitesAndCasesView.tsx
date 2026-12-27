@@ -130,6 +130,13 @@ export function SuitesAndCasesView({
   const [importError, setImportError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
 
+  // Push to Jira Excel Attachment
+  const [showPushJiraModal, setShowPushJiraModal] = useState(false);
+  const [pushJiraKey, setPushJiraKey] = useState('');
+  const [pushJiraAddComment, setPushJiraAddComment] = useState(true);
+  const [pushingJira, setPushingJira] = useState(false);
+  const [pushJiraError, setPushJiraError] = useState<string | null>(null);
+
   // Reset local selection/page when switching projects
   useEffect(() => {
     setActiveCaseId(null);
@@ -558,6 +565,91 @@ export function SuitesAndCasesView({
         </div>
       </Modal>
 
+      {/* Modal: Push Selected Test Cases to Jira as Excel (.xlsx) */}
+      <Modal
+        open={showPushJiraModal}
+        onClose={() => setShowPushJiraModal(false)}
+        title="Push Test Cases to Jira (.xlsx)"
+        subtitle={`Attach ${selectedIds.size} selected test case${selectedIds.size === 1 ? '' : 's'} as an Excel workbook directly on a Jira issue.`}
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!pushJiraKey.trim()) return;
+            setPushingJira(true);
+            setPushJiraError(null);
+            try {
+              const res = await api.pushTestCasesToJiraExcel({
+                projectId: project.id,
+                issueKey: pushJiraKey.trim().toUpperCase(),
+                testCaseIds: Array.from(selectedIds),
+                addComment: pushJiraAddComment,
+              });
+              setShowPushJiraModal(false);
+              onToast(`Attached ${res.fileName} (${res.count} cases) to ${res.issueKey}`);
+            } catch (err) {
+              setPushJiraError(err instanceof Error ? err.message : 'Failed to attach Excel to Jira');
+            } finally {
+              setPushingJira(false);
+            }
+          }}
+          className="space-y-4"
+        >
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">Target Jira Issue Key *</label>
+            <input
+              type="text"
+              required
+              list="jira-issue-keys-list"
+              value={pushJiraKey}
+              onChange={(e) => setPushJiraKey(e.target.value.toUpperCase())}
+              placeholder={`e.g., ${project.key}-204`}
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-slate-100 focus:outline-none focus:border-blue-500"
+            />
+            <datalist id="jira-issue-keys-list">
+              {jiraStories.map((s) => (
+                <option key={s.id} value={s.storyKey}>
+                  {s.title}
+                </option>
+              ))}
+            </datalist>
+          </div>
+
+          <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={pushJiraAddComment}
+              onChange={(e) => setPushJiraAddComment(e.target.checked)}
+              className="accent-blue-500"
+            />
+            Also post a summary comment on the Jira issue
+          </label>
+
+          {pushJiraError && (
+            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300">
+              {pushJiraError}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowPushJiraModal(false)}
+              className="px-4 py-2 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={pushingJira || !pushJiraKey.trim()}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-semibold"
+            >
+              {pushingJira ? 'Attaching...' : 'Attach Excel to Jira'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
       {/* Modal: Confirm Delete Test Case */}
         <Modal
           open={Boolean(confirmDeleteCase)}
@@ -780,6 +872,21 @@ export function SuitesAndCasesView({
                 >
                   <FileText className="w-3.5 h-3.5" />
                   Export PDF ({selectedIds.size})
+                </button>
+                <button
+                  onClick={() => {
+                    const linkedStory = activeSuite?.jiraStoryId
+                      ? jiraStories.find((j) => j.id === activeSuite.jiraStoryId)
+                      : undefined;
+                    const firstCaseKey = testCases.find((tc) => selectedIds.has(tc.id) && tc.jiraStoryKey)?.jiraStoryKey;
+                    setPushJiraKey(linkedStory?.storyKey || firstCaseKey || '');
+                    setPushJiraError(null);
+                    setShowPushJiraModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-500/15 text-blue-300 border border-blue-500/30 hover:bg-blue-500/25 text-xs font-medium transition-colors"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  Push to Jira ({selectedIds.size})
                 </button>
                 <button
                   onClick={() => {
@@ -1525,6 +1632,91 @@ export function SuitesAndCasesView({
             </button>
           </div>
         </div>
+      </Modal>
+
+      {/* Modal: Push Selected Test Cases to Jira as Excel (.xlsx) */}
+      <Modal
+        open={showPushJiraModal}
+        onClose={() => setShowPushJiraModal(false)}
+        title="Push Test Cases to Jira (.xlsx)"
+        subtitle={`Attach ${selectedIds.size} selected test case${selectedIds.size === 1 ? '' : 's'} as an Excel workbook directly on a Jira issue.`}
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!pushJiraKey.trim()) return;
+            setPushingJira(true);
+            setPushJiraError(null);
+            try {
+              const res = await api.pushTestCasesToJiraExcel({
+                projectId: project.id,
+                issueKey: pushJiraKey.trim().toUpperCase(),
+                testCaseIds: Array.from(selectedIds),
+                addComment: pushJiraAddComment,
+              });
+              setShowPushJiraModal(false);
+              onToast(`Attached ${res.fileName} (${res.count} cases) to ${res.issueKey}`);
+            } catch (err) {
+              setPushJiraError(err instanceof Error ? err.message : 'Failed to attach Excel to Jira');
+            } finally {
+              setPushingJira(false);
+            }
+          }}
+          className="space-y-4"
+        >
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">Target Jira Issue Key *</label>
+            <input
+              type="text"
+              required
+              list="jira-issue-keys-list"
+              value={pushJiraKey}
+              onChange={(e) => setPushJiraKey(e.target.value.toUpperCase())}
+              placeholder={`e.g., ${project.key}-204`}
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-slate-100 focus:outline-none focus:border-blue-500"
+            />
+            <datalist id="jira-issue-keys-list">
+              {jiraStories.map((s) => (
+                <option key={s.id} value={s.storyKey}>
+                  {s.title}
+                </option>
+              ))}
+            </datalist>
+          </div>
+
+          <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={pushJiraAddComment}
+              onChange={(e) => setPushJiraAddComment(e.target.checked)}
+              className="accent-blue-500"
+            />
+            Also post a summary comment on the Jira issue
+          </label>
+
+          {pushJiraError && (
+            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300">
+              {pushJiraError}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowPushJiraModal(false)}
+              className="px-4 py-2 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={pushingJira || !pushJiraKey.trim()}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-semibold"
+            >
+              {pushingJira ? 'Attaching...' : 'Attach Excel to Jira'}
+            </button>
+          </div>
+        </form>
       </Modal>
 
       {/* Modal: Confirm Delete Test Case */}

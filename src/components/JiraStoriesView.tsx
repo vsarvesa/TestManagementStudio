@@ -23,6 +23,7 @@ import {
   Folder,
   BookPlus,
   Inbox,
+  FileSpreadsheet,
 } from 'lucide-react';
 import type {
   AiIntegrationsConfig,
@@ -96,6 +97,7 @@ export function JiraStoriesView({
   });
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [pushingStoryId, setPushingStoryId] = useState<string | null>(null);
   const [showToken, setShowToken] = useState(false);
 
   const DEFAULT_MODELS: Record<'gemini' | 'claude' | 'copilot', Array<{ id: string; name: string }>> = {
@@ -653,6 +655,37 @@ export function JiraStoriesView({
                           Open Suite
                           <ArrowUpRight className="w-3.5 h-3.5" />
                         </button>
+                        {linkedCases.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={pushingStoryId === story.id}
+                            onClick={async () => {
+                              if (!isConfigured) {
+                                onOpenSettings();
+                                return;
+                              }
+                              setPushingStoryId(story.id);
+                              try {
+                                const res = await api.pushTestCasesToJiraExcel({
+                                  projectId: project.id,
+                                  issueKey: story.storyKey,
+                                  suiteId: linkedSuite.id,
+                                  addComment: true,
+                                });
+                                onToast(`Attached ${res.fileName} (${res.count} cases) to ${res.issueKey}`);
+                              } catch (err) {
+                                onToast(err instanceof Error ? err.message : 'Failed to push Excel to Jira');
+                              } finally {
+                                setPushingStoryId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-500/15 text-blue-300 border border-blue-500/30 hover:bg-blue-500/25 disabled:opacity-50 text-xs font-medium"
+                            title={`Attach Excel workbook of ${linkedCases.length} test cases to ${story.storyKey}`}
+                          >
+                            <FileSpreadsheet className="w-3.5 h-3.5" />
+                            {pushingStoryId === story.id ? 'Pushing...' : 'Push Excel'}
+                          </button>
+                        )}
                       </div>
                     </div>
 
